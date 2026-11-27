@@ -1,0 +1,2 @@
+rootProject.name = "MiniOffice"
+include ':app'

@@ -472,14 +472,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     // =====================================================
-    //  تراجع / إعادة
+    //  تراجع / إعادة + إدارة الملفات والحالة
     // =====================================================
 
     private fun commit() {
         if (restoring) return
-        undoStack.addLast(lastSnapshot)
+        undoStack.addLast(SpannableStringBuilder(lastSnapshot))
         if (undoStack.size > 100) undoStack.removeFirst()
         redoStack.clear()
-        lastSnapshot = SpannableStringBuilder(editor.text)
-        modified = true
-        updateUi()
+        lastSnapshot = SpannableStringBuilder(editor.

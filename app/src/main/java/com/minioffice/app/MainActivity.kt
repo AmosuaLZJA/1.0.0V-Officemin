@@ -480,4 +480,136 @@ class MainActivity : AppCompatActivity() {
         undoStack.addLast(SpannableStringBuilder(lastSnapshot))
         if (undoStack.size > 100) undoStack.removeFirst()
         redoStack.clear()
-        lastSnapshot = SpannableStringBuilder(editor.
+        lastSnapshot = SpannableStringBuilder(editor.text)
+        modified = true
+        updateUi()
+    }
+
+    private fun undo() {
+        if (undoStack.isEmpty()) {
+            toast("لا يوجد ما يمكن التراجع عنه")
+            return
+        }
+        restoring = true
+        redoStack.addLast(SpannableStringBuilder(editor.text))
+        val prev = undoStack.removeLast()
+        editor.setText(prev)
+        editor.setSelection(editor.text.length)
+        lastSnapshot = SpannableStringBuilder(prev)
+        restoring = false
+        modified = true
+        updateUi()
+    }
+
+    private fun redo() {
+        if (redoStack.isEmpty()) {
+            toast("لا يوجد ما يمكن إعادته")
+            return
+        }
+        restoring = true
+        undoStack.addLast(SpannableStringBuilder(editor.text))
+        val next = redoStack.removeLast()
+        editor.setText(next)
+        editor.setSelection(editor.text.length)
+        lastSnapshot = SpannableStringBuilder(next)
+        restoring = false
+        modified = true
+        updateUi()
+    }
+
+    private fun newDocument() {
+        restoring = true
+        editor.setText("")
+        restoring = false
+        currentUri = null
+        docName = "مستند بدون عنوان"
+        undoStack.clear()
+        redoStack.clear()
+        lastSnapshot = SpannableStringBuilder("")
+        modified = false
+        updateUi()
+    }
+
+    private fun confirmDiscard(onConfirmed: () -> Unit) {
+        if (!modified) {
+            onConfirmed()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("تغييرات غير محفوظة")
+            .setMessage("هل تريد تجاهل التغييرات غير المحفوظة؟")
+            .setPositiveButton("تجاهل") { _, _ -> onConfirmed() }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun save() {
+        val uri = currentUri
+        if (uri != null) writeTo(uri)
+        else createLauncher.launch("$docName.html")
+    }
+
+    private fun writeTo(uri: Uri) {
+        try {
+            val html = Html.toHtml(editor.text, Html.TO_HTML_PARAGRAPH_LINES_CONSECUTIVE)
+            contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                out.write(html.toByteArray(Charsets.UTF_8))
+                out.flush()
+            }
+            currentUri = uri
+            docName = queryDisplayName(uri) ?: docName
+            modified = false
+            updateUi()
+            toast("تم حفظ المستند")
+        } catch (e: Exception) {
+            toast("تعذر الحفظ: ${e.message}")
+        }
+    }
+
+    private fun readFrom(uri: Uri) {
+        try {
+            val raw = contentResolver.openInputStream(uri)?.use { input ->
+                input.bufferedReader(Charsets.UTF_8).readText()
+            } ?: ""
+            val spanned = if (raw.contains("<")) {
+                Html.fromHtml(raw, Html.FROM_HTML_MODE_COMPACT)
+            } else {
+                SpannableStringBuilder(raw)
+            }
+            restoring = true
+            editor.setText(spanned)
+            restoring = false
+            currentUri = uri
+            docName = queryDisplayName(uri) ?: "مستند"
+            undoStack.clear()
+            redoStack.clear()
+            lastSnapshot = SpannableStringBuilder(editor.text)
+            modified = false
+            updateUi()
+            toast("تم فتح المستند")
+        } catch (e: Exception) {
+            toast("تعذر فتح الملف: ${e.message}")
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) return c.getString(idx)?.substringBeforeLast(".")
+            }
+        }
+        return null
+    }
+
+    private fun updateUi() {
+        titleText.text = if (modified) "$docName *" else docName
+        val text = editor.text.toString()
+        val words = if (text.isBlank()) 0 else text.trim().split(Regex("\\s+")).size
+        statusText.text = "الكلمات: $words   |   الأحرف: ${text.length}"
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+}

@@ -2,133 +2,137 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="#F4F6F9">
+    android:background="#DDE3EC"
+    android:orientation="vertical">
 
-    <!-- شريط علوي بأسلوب البرامج المكتبية -->
+    <!-- شريط العنوان -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="48dp"
         android:background="#1E3A5F"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="14dp">
 
         <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="MiniOffice Writer"
+            android:textColor="#FFFFFF"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/titleText"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="MiniOffice"
-            android:textColor="#FFFFFF"
-            android:textSize="20sp"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/settingsButton"
-            android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:backgroundTint="#2B547E"
-            android:text="الإعدادات"
-            android:textColor="#FFFFFF"
+            android:ellipsize="end"
+            android:gravity="end"
+            android:maxLines="1"
+            android:paddingStart="12dp"
+            android:text="مستند بدون عنوان"
+            android:textColor="#C9D6E8"
             android:textSize="13sp" />
     </LinearLayout>
 
-    <!-- شريط أزرار الأدوات -->
+    <!-- شريط القوائم: ملف، تحرير، عرض... -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#F4F6F9"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/menuBar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
+
+    <!-- شريط الأدوات: ملف وتحرير -->
     <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="#E9EEF5"
-        android:paddingVertical="8dp"
-        android:paddingHorizontal="10dp"
         android:scrollbars="none">
 
         <LinearLayout
+            android:id="@+id/toolbarFile"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/newDocButton"
-                android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:layout_marginEnd="8dp"
-                android:backgroundTint="#FFFFFF"
-                android:text="جديد"
-                android:textColor="#1E293B"
-                android:textSize="13sp" />
-
-            <Button
-                android:id="@+id/fontPlusButton"
-                android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:layout_marginEnd="8dp"
-                android:backgroundTint="#FFFFFF"
-                android:text="خط +"
-                android:textColor="#1E293B"
-                android:textSize="13sp" />
-
-            <Button
-                android:id="@+id/fontMinusButton"
-                android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:layout_marginEnd="8dp"
-                android:backgroundTint="#FFFFFF"
-                android:text="خط -"
-                android:textColor="#1E293B"
-                android:textSize="13sp" />
-
-            <Button
-                android:id="@+id/boldToggleButton"
-                android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:layout_marginEnd="8dp"
-                android:backgroundTint="#FFFFFF"
-                android:text="عريض (B)"
-                android:textColor="#1E293B"
-                android:textSize="13sp" />
-
-            <Button
-                android:id="@+id/clearButton"
-                android:layout_width="wrap_content"
-                android:layout_height="38dp"
-                android:backgroundTint="#FFFFFF"
-                android:text="مسح"
-                android:textColor="#991B1B"
-                android:textSize="13sp" />
-        </LinearLayout>
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="4dp" />
     </HorizontalScrollView>
 
-    <!-- ورقة المستند -->
-    <EditText
-        android:id="@+id/editorEditText"
+    <!-- شريط الأدوات: تنسيق -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#E3E9F2"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/toolbarFormat"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="4dp" />
+    </HorizontalScrollView>
+
+    <!-- المحتوى: لوحة جانبية (يمين) + ورقة المستند -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:layout_margin="12dp"
-        android:background="#FFFFFF"
-        android:gravity="top|start"
-        android:hint="ابدأ بكتابة مستندك هنا مثل LibreOffice..."
-        android:inputType="textMultiLine"
-        android:padding="16dp"
-        android:textColor="#0F172A"
-        android:textSize="16sp" />
+        android:layoutDirection="rtl"
+        android:orientation="horizontal">
 
-    <!-- شريط سفلي للحفظ -->
-    <LinearLayout
+        <ScrollView
+            android:id="@+id/sidePanel"
+            android:layout_width="150dp"
+            android:layout_height="match_parent"
+            android:background="#F4F6F9"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/sidePanelList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingVertical="4dp" />
+        </ScrollView>
+
+        <EditText
+            android:id="@+id/editorEditText"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_margin="8dp"
+            android:layout_weight="1"
+            android:background="#FFFFFF"
+            android:elevation="3dp"
+            android:gravity="top|start"
+            android:hint="ابدأ بكتابة مستندك هنا..."
+            android:inputType="textMultiLine|textCapSentences"
+            android:layoutDirection="locale"
+            android:padding="16dp"
+            android:textColor="#0F172A"
+            android:textDirection="firstStrong"
+            android:textSize="16sp" />
+    </LinearLayout>
+
+    <!-- شريط الحالة -->
+    <TextView
+        android:id="@+id/statusText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#FFFFFF"
-        android:orientation="horizontal"
-        android:padding="12dp">
-
-        <Button
-            android:id="@+id/saveButton"
-            android:layout_width="match_parent"
-            android:layout_height="46dp"
-            android:backgroundTint="#1E3A5F"
-            android:text="حفظ المستند"
-            android:textColor="#FFFFFF"
-            android:textSize="15sp" />
-    </LinearLayout>
+        android:background="#F4F6F9"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="7dp"
+        android:text="الكلمات: 0   |   الأحرف: 0"
+        android:textColor="#475569"
+        android:textSize="12sp" />
 
 </LinearLayout>

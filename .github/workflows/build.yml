@@ -19,8 +19,11 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Make gradle wrapper executable
-        run: gradle wrapper
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Generate Gradle Wrapper (Gradle 8.9)
+        run: gradle wrapper --gradle-version 8.9 --distribution-type bin
 
       - name: Build APK with Gradle
         run: ./gradlew assembleDebug

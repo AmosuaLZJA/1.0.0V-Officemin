@@ -24,6 +24,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
@@ -42,12 +43,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
     private lateinit var titleText: TextView
     private lateinit var sidePanel: View
+    private lateinit var modeToggleBtn: Button
+    private lateinit var langToggleBtn: Button
+    private lateinit var indentBtn: Button
+
     private val prefs by lazy { getSharedPreferences("minioffice_prefs", Context.MODE_PRIVATE) }
 
     private var currentUri: Uri? = null
     private var docName = "مستند بدون عنوان"
     private var modified = false
     private var baseSize = 16f
+    private var isCodeMode = false
+    private var codeLang = "Python" // "Python" or "JavaScript"
+    private var indentSpaces = 4
+    private var showSidePanel = true
+    private var showStatusBar = true
 
     private val undoStack = ArrayDeque<CharSequence>()
     private val redoStack = ArrayDeque<CharSequence>()
@@ -55,7 +65,7 @@ class MainActivity : AppCompatActivity() {
     private var restoring = false
 
     private val createLauncher =
-        registerForActivityResult(ActivityResultContracts.CreateDocument("text/html")) { uri ->
+        registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
             uri?.let { writeTo(it) }
         }
     private val openLauncher =
@@ -71,9 +81,38 @@ class MainActivity : AppCompatActivity() {
         statusText = findViewById(R.id.statusText)
         titleText = findViewById(R.id.titleText)
         sidePanel = findViewById(R.id.sidePanel)
+        modeToggleBtn = findViewById(R.id.modeToggleButton)
+        langToggleBtn = findViewById(R.id.langToggleButton)
+        indentBtn = findViewById(R.id.indentButton)
 
-        baseSize = prefs.getFloat("font_size", 16f)
-        editor.textSize = baseSize
+        loadSettings()
+        applyEditorModeAndStyle()
+
+        findViewById<ImageButton>(R.id.settingsButton).setOnClickListener {
+            openFullSettingsDialog()
+        }
+
+        modeToggleBtn.setOnClickListener {
+            isCodeMode = !isCodeMode
+            prefs.edit().putBoolean("code_mode", isCodeMode).apply()
+            applyEditorModeAndStyle()
+            updateUi()
+        }
+
+        langToggleBtn.setOnClickListener {
+            codeLang = if (codeLang == "Python") "JavaScript" else "Python"
+            prefs.edit().putString("code_lang", codeLang).apply()
+            updateCodeControls()
+            updateUi()
+        }
+
+        indentBtn.setOnClickListener {
+            insertText(" ".repeat(indentSpaces))
+        }
+
+        findViewById<Button>(R.id.insertSnippetButton).setOnClickListener {
+            insertCodeTemplate()
+        }
 
         editor.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -91,6 +130,88 @@ class MainActivity : AppCompatActivity() {
         updateUi()
     }
 
+    private fun loadSettings() {
+        baseSize = prefs.getFloat("font_size", 16f)
+        isCodeMode = prefs.getBoolean("code_mode", false)
+        codeLang = prefs.getString("code_lang", "Python") ?: "Python"
+        indentSpaces = prefs.getInt("indent_spaces", 4)
+        showSidePanel = prefs.getBoolean("show_side_panel", true)
+        showStatusBar = prefs.getBoolean("show_status_bar", true)
+        docName = prefs.getString("default_doc_name", "مستند بدون عنوان") ?: "مستند بدون عنوان"
+    }
+
+    private fun applyEditorModeAndStyle() {
+        editor.textSize = baseSize
+        editor.typeface = if (isCodeMode) Typeface.MONOSPACE else Typeface.DEFAULT
+        sidePanel.visibility = if (showSidePanel) View.VISIBLE else View.GONE
+        statusText.visibility = if (showStatusBar) View.VISIBLE else View.GONE
+        updateCodeControls()
+    }
+
+    private fun updateCodeControls() {
+        modeToggleBtn.text = if (isCodeMode) "وضع: برمجة" else "وضع: مستند"
+        langToggleBtn.text = "اللغة: $codeLang"
+        indentBtn.text = "مسافة ($indentSpaces)"
+    }
+
+    private fun insertCodeTemplate() {
+        val snippet = if (codeLang == "Python") {
+            "def main():\n" + " ".repeat(indentSpaces) + "print(\"Hello from MiniOffice Python!\")\n\n\nif __name__ == \"__main__\":\n" + " ".repeat(indentSpaces) + "main()\n"
+        } else {
+            "function main() {\n" + " ".repeat(indentSpaces) + "console.log(\"Hello from MiniOffice JavaScript!\");\n}\n\nmain();\n"
+        }
+        insertText(snippet)
+        toast("تم إدراج قالب $codeLang")
+    }
+
+    private fun openFullSettingsDialog() {
+        val options = arrayOf(
+            "الوضع الحالي: ${if (isCodeMode) "برمجة" else "مستند"} (تبديل)",
+            "لغة البرمجة: $codeLang (تبديل Python / JavaScript)",
+            "حجم الخط: $baseSize sp (تكبير +2)",
+            "حجم الخط: $baseSize sp (تصغير -2)",
+            "مسافات الإزاحة (Indent): $indentSpaces مسافات (تبديل 2 / 4)",
+            "اللوحة الجانبية: ${if (showSidePanel) "ظاهرة" else "مخفية"} (تبديل)",
+            "شريط الحالة: ${if (showStatusBar) "ظاهر" else "مخفي"} (تبديل)",
+            "إعادة ضبط جميع الإعدادات"
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle("إعدادات MiniOffice الكاملة")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> isCodeMode = !isCodeMode
+                    1 -> codeLang = if (codeLang == "Python") "JavaScript" else "Python"
+                    2 -> baseSize = (baseSize + 2f).coerceAtMost(48f)
+                    3 -> baseSize = (baseSize - 2f).coerceAtLeast(10f)
+                    4 -> indentSpaces = if (indentSpaces == 4) 2 else 4
+                    5 -> showSidePanel = !showSidePanel
+                    6 -> showStatusBar = !showStatusBar
+                    7 -> {
+                        baseSize = 16f
+                        isCodeMode = false
+                        codeLang = "Python"
+                        indentSpaces = 4
+                        showSidePanel = true
+                        showStatusBar = true
+                    }
+                }
+                prefs.edit()
+                    .putFloat("font_size", baseSize)
+                    .putBoolean("code_mode", isCodeMode)
+                    .putString("code_lang", codeLang)
+                    .putInt("indent_spaces", indentSpaces)
+                    .putBoolean("show_side_panel", showSidePanel)
+                    .putBoolean("show_status_bar", showStatusBar)
+                    .apply()
+                applyEditorModeAndStyle()
+                updateUi()
+                toast("تم حفظ الإعدادات")
+            }
+            .setNegativeButton("إغلاق", null)
+            .show()
+    }
+
     // =====================================================
     //  بناء الواجهة: القوائم + الأدوات + اللوحة الجانبية
     // =====================================================
@@ -100,9 +221,9 @@ class MainActivity : AppCompatActivity() {
         val menus = linkedMapOf(
             "ملف" to listOf(
                 "جديد" to { confirmDiscard { newDocument() } },
-                "فتح..." to { confirmDiscard { openLauncher.launch(arrayOf("text/html", "text/plain")) } },
+                "فتح..." to { confirmDiscard { openLauncher.launch(arrayOf("text/plain", "text/html", "application/javascript", "text/x-python")) } },
                 "حفظ" to { save() },
-                "حفظ باسم..." to { createLauncher.launch("$docName.html") },
+                "حفظ باسم..." to { createLauncher.launch(defaultFileName()) },
                 "خروج" to { if (modified) confirmDiscard { finish() } else finish() }
             ),
             "تحرير" to listOf(
@@ -113,6 +234,30 @@ class MainActivity : AppCompatActivity() {
                 "لصق" to { clip(android.R.id.paste) },
                 "تحديد الكل" to { editor.selectAll() },
                 "بحث واستبدال..." to { findReplaceDialog() }
+            ),
+            "البرمجة" to listOf(
+                "تبديل وضع المستند / البرمجة" to {
+                    isCodeMode = !isCodeMode
+                    prefs.edit().putBoolean("code_mode", isCodeMode).apply()
+                    applyEditorModeAndStyle()
+                    updateUi()
+                },
+                "اختيار لغة Python" to {
+                    codeLang = "Python"
+                    isCodeMode = true
+                    prefs.edit().putString("code_lang", codeLang).putBoolean("code_mode", true).apply()
+                    applyEditorModeAndStyle()
+                    updateUi()
+                },
+                "اختيار لغة JavaScript" to {
+                    codeLang = "JavaScript"
+                    isCodeMode = true
+                    prefs.edit().putString("code_lang", codeLang).putBoolean("code_mode", true).apply()
+                    applyEditorModeAndStyle()
+                    updateUi()
+                },
+                "إدراج قالب الكود" to { insertCodeTemplate() },
+                "إدراج مسافة بادئة" to { insertText(" ".repeat(indentSpaces)) }
             ),
             "عرض" to listOf(
                 "إظهار/إخفاء اللوحة الجانبية" to { toggleSidePanel() },
@@ -135,14 +280,8 @@ class MainActivity : AppCompatActivity() {
                 "مسح التنسيق" to { clearFormatting() }
             ),
             "أدوات" to listOf(
+                "الإعدادات الكاملة" to { openFullSettingsDialog() },
                 "إحصائيات المستند" to { statsDialog() }
-            ),
-            "مساعدة" to listOf(
-                "حول MiniOffice" to {
-                    AlertDialog.Builder(this).setTitle("MiniOffice Writer")
-                        .setMessage("محرر مستندات بسيط بأسلوب LibreOffice Writer.")
-                        .setPositiveButton("حسنًا", null).show()
-                }
             )
         )
 
@@ -167,61 +306,62 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildToolbars() {
         val file = findViewById<LinearLayout>(R.id.toolbarFile)
-        tool(file, "📄") { confirmDiscard { newDocument() } }
-        tool(file, "📂") { confirmDiscard { openLauncher.launch(arrayOf("text/html", "text/plain")) } }
-        tool(file, "💾") { save() }
+        iconTool(file, R.drawable.ic_new, "جديد") { confirmDiscard { newDocument() } }
+        iconTool(file, R.drawable.ic_open, "فتح") { confirmDiscard { openLauncher.launch(arrayOf("text/plain", "text/html")) } }
+        iconTool(file, R.drawable.ic_save, "حفظ") { save() }
         separator(file)
-        tool(file, "✂") { clip(android.R.id.cut) }
-        tool(file, "⎘") { clip(android.R.id.copy) }
-        tool(file, "📋") { clip(android.R.id.paste) }
+        textTool(file, "قص") { clip(android.R.id.cut) }
+        textTool(file, "نسخ") { clip(android.R.id.copy) }
+        textTool(file, "لصق") { clip(android.R.id.paste) }
         separator(file)
-        tool(file, "↶") { undo() }
-        tool(file, "↷") { redo() }
+        iconTool(file, R.drawable.ic_undo, "تراجع") { undo() }
+        iconTool(file, R.drawable.ic_redo, "إعادة") { redo() }
         separator(file)
-        tool(file, "🔍") { findReplaceDialog() }
-        tool(file, "☰") { toggleSidePanel() }
+        iconTool(file, R.drawable.ic_search, "بحث") { findReplaceDialog() }
+        iconTool(file, R.drawable.ic_code, "اللوحة الجانبية") { toggleSidePanel() }
 
         val fmt = findViewById<LinearLayout>(R.id.toolbarFormat)
-        tool(fmt, "B", Typeface.BOLD) { toggleStyle(Typeface.BOLD) }
-        tool(fmt, "I", Typeface.ITALIC) { toggleStyle(Typeface.ITALIC) }
-        tool(fmt, "U") { toggleUnderline() }
+        textTool(fmt, "B", Typeface.BOLD) { toggleStyle(Typeface.BOLD) }
+        textTool(fmt, "I", Typeface.ITALIC) { toggleStyle(Typeface.ITALIC) }
+        textTool(fmt, "U") { toggleUnderline() }
         separator(fmt)
-        tool(fmt, "A-") { changeSize(-2f) }
-        tool(fmt, "A+") { changeSize(2f) }
-        tool(fmt, "🎨") { pickColor(false) }
-        tool(fmt, "🖍") { pickColor(true) }
+        textTool(fmt, "A-") { changeSize(-2f) }
+        textTool(fmt, "A+") { changeSize(2f) }
+        textTool(fmt, "خط") { pickColor(false) }
+        textTool(fmt, "تمييز") { pickColor(true) }
         separator(fmt)
-        tool(fmt, "⇤") { align(Layout.Alignment.ALIGN_NORMAL) }
-        tool(fmt, "↔") { align(Layout.Alignment.ALIGN_CENTER) }
-        tool(fmt, "⇥") { align(Layout.Alignment.ALIGN_OPPOSITE) }
+        textTool(fmt, "بداية") { align(Layout.Alignment.ALIGN_NORMAL) }
+        textTool(fmt, "وسط") { align(Layout.Alignment.ALIGN_CENTER) }
+        textTool(fmt, "نهاية") { align(Layout.Alignment.ALIGN_OPPOSITE) }
         separator(fmt)
-        tool(fmt, "•") { listify(false) }
-        tool(fmt, "1.") { listify(true) }
-        tool(fmt, "⌫") { clearFormatting() }
+        textTool(fmt, "نقاط") { listify(false) }
+        textTool(fmt, "أرقام") { listify(true) }
+        iconTool(fmt, R.drawable.ic_clear_fmt, "مسح التنسيق") { clearFormatting() }
     }
 
     private fun buildSidePanel() {
         val list = findViewById<LinearLayout>(R.id.sidePanelList)
         val items = listOf(
-            Triple("⇤", "محاذاة إلى البداية") { align(Layout.Alignment.ALIGN_NORMAL) },
-            Triple("↔", "محاذاة إلى الوسط") { align(Layout.Alignment.ALIGN_CENTER) },
-            Triple("⇥", "محاذاة إلى النهاية") { align(Layout.Alignment.ALIGN_OPPOSITE) },
-            Triple("•", "قائمة نقطية") { listify(false) },
-            Triple("1.", "قائمة مرقمة") { listify(true) },
-            Triple("🎨", "لون الخط") { pickColor(false) },
-            Triple("🖍", "لون التمييز") { pickColor(true) },
-            Triple("🔍", "بحث واستبدال") { findReplaceDialog() },
-            Triple("▦", "تحديد الكل") { editor.selectAll() },
-            Triple("📅", "إدراج التاريخ") {
+            "محاذاة للبداية" to { align(Layout.Alignment.ALIGN_NORMAL) },
+            "محاذاة للوسط" to { align(Layout.Alignment.ALIGN_CENTER) },
+            "محاذاة للنهاية" to { align(Layout.Alignment.ALIGN_OPPOSITE) },
+            "قائمة نقطية" to { listify(false) },
+            "قائمة مرقمة" to { listify(true) },
+            "لون الخط" to { pickColor(false) },
+            "لون التمييز" to { pickColor(true) },
+            "قالب Python / JS" to { insertCodeTemplate() },
+            "بحث واستبدال" to { findReplaceDialog() },
+            "تحديد الكل" to { editor.selectAll() },
+            "إدراج التاريخ" to {
                 insertText(SimpleDateFormat("yyyy/MM/dd", Locale.getDefault()).format(Date()))
             },
-            Triple("─", "إدراج خط فاصل") { insertText("\n────────────────\n") },
-            Triple("⌫", "مسح التنسيق") { clearFormatting() },
-            Triple("ℹ", "إحصائيات المستند") { statsDialog() }
+            "إدراج خط فاصل" to { insertText("\n────────────────\n") },
+            "مسح التنسيق" to { clearFormatting() },
+            "إحصائيات المستند" to { statsDialog() }
         )
-        items.forEach { (icon, label, action) ->
+        items.forEach { (label, action) ->
             val row = TextView(this).apply {
-                text = "$icon   $label"
+                text = label
                 textSize = 13f
                 setTextColor(Color.parseColor("#1E293B"))
                 setPadding(dp(12), dp(11), dp(12), dp(11))
@@ -235,17 +375,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun tool(parent: LinearLayout, icon: String, style: Int = Typeface.NORMAL, action: () -> Unit) {
+    private fun iconTool(parent: LinearLayout, resId: Int, desc: String, action: () -> Unit) {
+        val b = ImageButton(this, null, android.R.attr.borderlessButtonStyle).apply {
+            setImageResource(resId)
+            contentDescription = desc
+            setOnClickListener { action() }
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+        }
+        parent.addView(b)
+    }
+
+    private fun textTool(parent: LinearLayout, label: String, style: Int = Typeface.NORMAL, action: () -> Unit) {
         val b = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
-            text = icon
-            textSize = 17f
+            text = label
+            textSize = 13f
             minWidth = 0
             minimumWidth = 0
+            setPadding(dp(8), 0, dp(8), 0)
             setTextColor(Color.parseColor("#0F172A"))
             setTypeface(typeface, style)
             setOnClickListener { action() }
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)
             )
         }
         parent.addView(b)
@@ -269,11 +420,13 @@ class MainActivity : AppCompatActivity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun toggleSidePanel() {
-        sidePanel.visibility = if (sidePanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        showSidePanel = !showSidePanel
+        prefs.edit().putBoolean("show_side_panel", showSidePanel).apply()
+        sidePanel.visibility = if (showSidePanel) View.VISIBLE else View.GONE
     }
 
     // =====================================================
-    //  التنسيق
+    //  التنسيق والتحرير
     // =====================================================
 
     private fun selection(): Pair<Int, Int>? {
@@ -464,7 +617,8 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("إحصائيات المستند")
             .setMessage(
-                "الكلمات: $words\nالأحرف (مع المسافات): ${text.length}\n" +
+                "الوضع: ${if (isCodeMode) "برمجة ($codeLang)" else "مستند"}\n" +
+                    "الكلمات: $words\nالأحرف (مع المسافات): ${text.length}\n" +
                     "الأحرف (بدون مسافات): ${text.count { !it.isWhitespace() }}\nالأسطر: $lines"
             )
             .setPositiveButton("حسنًا", null)
@@ -522,7 +676,7 @@ class MainActivity : AppCompatActivity() {
         editor.setText("")
         restoring = false
         currentUri = null
-        docName = "مستند بدون عنوان"
+        docName = prefs.getString("default_doc_name", "مستند بدون عنوان") ?: "مستند بدون عنوان"
         undoStack.clear()
         redoStack.clear()
         lastSnapshot = SpannableStringBuilder("")
@@ -543,24 +697,36 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun defaultFileName(): String {
+        return if (isCodeMode) {
+            if (codeLang == "Python") "$docName.py" else "$docName.js"
+        } else {
+            "$docName.html"
+        }
+    }
+
     private fun save() {
         val uri = currentUri
         if (uri != null) writeTo(uri)
-        else createLauncher.launch("$docName.html")
+        else createLauncher.launch(defaultFileName())
     }
 
     private fun writeTo(uri: Uri) {
         try {
-            val html = Html.toHtml(editor.text, Html.TO_HTML_PARAGRAPH_LINES_CONSECUTIVE)
+            val content = if (isCodeMode) {
+                editor.text.toString()
+            } else {
+                Html.toHtml(editor.text, Html.TO_HTML_PARAGRAPH_LINES_CONSECUTIVE)
+            }
             contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                out.write(html.toByteArray(Charsets.UTF_8))
+                out.write(content.toByteArray(Charsets.UTF_8))
                 out.flush()
             }
             currentUri = uri
             docName = queryDisplayName(uri) ?: docName
             modified = false
             updateUi()
-            toast("تم حفظ المستند")
+            toast("تم الحفظ بنجاح")
         } catch (e: Exception) {
             toast("تعذر الحفظ: ${e.message}")
         }
@@ -571,7 +737,18 @@ class MainActivity : AppCompatActivity() {
             val raw = contentResolver.openInputStream(uri)?.use { input ->
                 input.bufferedReader(Charsets.UTF_8).readText()
             } ?: ""
-            val spanned = if (raw.contains("<")) {
+            val name = queryDisplayName(uri) ?: "مستند"
+            val lowerName = name.lowercase(Locale.ROOT)
+            if (lowerName.endsWith(".py")) {
+                isCodeMode = true
+                codeLang = "Python"
+            } else if (lowerName.endsWith(".js")) {
+                isCodeMode = true
+                codeLang = "JavaScript"
+            }
+            applyEditorModeAndStyle()
+
+            val spanned = if (!isCodeMode && raw.contains("<")) {
                 Html.fromHtml(raw, Html.FROM_HTML_MODE_COMPACT)
             } else {
                 SpannableStringBuilder(raw)
@@ -580,13 +757,13 @@ class MainActivity : AppCompatActivity() {
             editor.setText(spanned)
             restoring = false
             currentUri = uri
-            docName = queryDisplayName(uri) ?: "مستند"
+            docName = name.substringBeforeLast(".")
             undoStack.clear()
             redoStack.clear()
             lastSnapshot = SpannableStringBuilder(editor.text)
             modified = false
             updateUi()
-            toast("تم فتح المستند")
+            toast("تم فتح الملف")
         } catch (e: Exception) {
             toast("تعذر فتح الملف: ${e.message}")
         }
@@ -596,7 +773,7 @@ class MainActivity : AppCompatActivity() {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst()) {
                 val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) return c.getString(idx)?.substringBeforeLast(".")
+                if (idx >= 0) return c.getString(idx)
             }
         }
         return null
@@ -606,7 +783,8 @@ class MainActivity : AppCompatActivity() {
         titleText.text = if (modified) "$docName *" else docName
         val text = editor.text.toString()
         val words = if (text.isBlank()) 0 else text.trim().split(Regex("\\s+")).size
-        statusText.text = "الكلمات: $words   |   الأحرف: ${text.length}"
+        val modeLabel = if (isCodeMode) "برمجة ($codeLang)" else "مستند"
+        statusText.text = "$modeLabel   |   الكلمات: $words   |   الأحرف: ${text.length}"
     }
 
     private fun toast(msg: String) {

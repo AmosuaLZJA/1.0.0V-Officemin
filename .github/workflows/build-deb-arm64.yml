@@ -28,8 +28,8 @@ jobs:
           Priority: optional
           Architecture: arm64
           Depends: python3, python3-tk
-          Maintainer: MiniOffice <dev@minioffice.local>
-          Description: MiniOffice heavy Linux editor with Python and JavaScript support
+          Maintainer: MiniOffice Developer <dev@minioffice.local>
+          Description: MiniOffice 2.0 Linux suite (Calc and Python/JavaScript Code IDE)
           EOF
 
           cp linux_app/minioffice.py pkg_arm64/usr/share/minioffice/minioffice.py
@@ -44,7 +44,7 @@ jobs:
           cat << 'EOF' > pkg_arm64/usr/share/applications/minioffice.desktop
           [Desktop Entry]
           Name=MiniOffice
-          Comment=MiniOffice Document & Code Editor (Python / JavaScript)
+          Comment=MiniOffice Calc & Python/JS Code Suite
           Exec=minioffice
           Terminal=false
           Type=Application
@@ -53,9 +53,8 @@ jobs:
 
           dpkg-deb --build --root-owner-group pkg_arm64 minioffice_1.0.0_arm64.deb
 
-      - name: Upload .deb artifact
+      - name: Upload ARM64 .deb artifact
         uses: actions/upload-artifact@v4
         with:
           name: MiniOffice-ARM64-DEB
           path: minioffice_1.0.0_arm64.deb
-          

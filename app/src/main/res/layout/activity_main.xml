@@ -3,32 +3,132 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:background="#F4F6F9">
 
-    <TextView
-        android:layout_width="wrap_content"
+    <!-- شريط علوي بأسلوب البرامج المكتبية -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:background="#1E3A5F"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="14dp">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="MiniOffice"
+            android:textColor="#FFFFFF"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/settingsButton"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:backgroundTint="#2B547E"
+            android:text="الإعدادات"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <!-- شريط أزرار الأدوات -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="MiniOffice - محرر المستندات"
-        android:textSize="20sp"
-        android:textStyle="bold"
-        android:layout_marginBottom="12dp" />
+        android:background="#E9EEF5"
+        android:paddingVertical="8dp"
+        android:paddingHorizontal="10dp"
+        android:scrollbars="none">
 
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/newDocButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:backgroundTint="#FFFFFF"
+                android:text="جديد"
+                android:textColor="#1E293B"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/fontPlusButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:backgroundTint="#FFFFFF"
+                android:text="خط +"
+                android:textColor="#1E293B"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/fontMinusButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:backgroundTint="#FFFFFF"
+                android:text="خط -"
+                android:textColor="#1E293B"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/boldToggleButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:backgroundTint="#FFFFFF"
+                android:text="عريض (B)"
+                android:textColor="#1E293B"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/clearButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:backgroundTint="#FFFFFF"
+                android:text="مسح"
+                android:textColor="#991B1B"
+                android:textSize="13sp" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <!-- ورقة المستند -->
     <EditText
         android:id="@+id/editorEditText"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
+        android:layout_margin="12dp"
+        android:background="#FFFFFF"
         android:gravity="top|start"
-        android:hint="اكتب مستندك هنا..."
-        android:background="@android:drawable/editbox_background"
-        android:padding="12dp"
-        android:inputType="textMultiLine" />
+        android:hint="ابدأ بكتابة مستندك هنا مثل LibreOffice..."
+        android:inputType="textMultiLine"
+        android:padding="16dp"
+        android:textColor="#0F172A"
+        android:textSize="16sp" />
 
-    <Button
-        android:id="@+id/saveButton"
+    <!-- شريط سفلي للحفظ -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="حفظ المستند"
-        android:layout_marginTop="12dp" />
+        android:background="#FFFFFF"
+        android:orientation="horizontal"
+        android:padding="12dp">
+
+        <Button
+            android:id="@+id/saveButton"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:backgroundTint="#1E3A5F"
+            android:text="حفظ المستند"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp" />
+    </LinearLayout>
 
 </LinearLayout>

@@ -8,16 +8,23 @@
     <!-- شريط العنوان -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="50dp"
         android:background="#1E3A5F"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="14dp">
+        android:paddingHorizontal="12dp">
+
+        <ImageView
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginEnd="8dp"
+            android:contentDescription="MiniOffice"
+            android:src="@drawable/ic_app_logo" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="MiniOffice Writer"
+            android:text="MiniOffice"
             android:textColor="#FFFFFF"
             android:textSize="16sp"
             android:textStyle="bold" />
@@ -30,13 +37,21 @@
             android:ellipsize="end"
             android:gravity="end"
             android:maxLines="1"
-            android:paddingStart="12dp"
+            android:paddingHorizontal="10dp"
             android:text="مستند بدون عنوان"
             android:textColor="#C9D6E8"
             android:textSize="13sp" />
+
+        <ImageButton
+            android:id="@+id/settingsButton"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="الإعدادات"
+            android:src="@drawable/ic_settings" />
     </LinearLayout>
 
-    <!-- شريط القوائم: ملف، تحرير، عرض... -->
+    <!-- شريط القوائم -->
     <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -82,7 +97,64 @@
             android:paddingHorizontal="4dp" />
     </HorizontalScrollView>
 
-    <!-- المحتوى: لوحة جانبية (يمين) + ورقة المستند -->
+    <!-- قسم البرمجة (Python / JavaScript) -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#DCE4F0"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/codeToolbar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="4dp">
+
+            <Button
+                android:id="@+id/modeToggleButton"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginEnd="6dp"
+                android:backgroundTint="#1E3A5F"
+                android:text="وضع: مستند"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/langToggleButton"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginEnd="6dp"
+                android:backgroundTint="#FFFFFF"
+                android:text="اللغة: Python"
+                android:textColor="#0F172A"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/indentButton"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginEnd="6dp"
+                android:backgroundTint="#FFFFFF"
+                android:text="مسافة (4)"
+                android:textColor="#0F172A"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/insertSnippetButton"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:backgroundTint="#FFFFFF"
+                android:text="قالب كود"
+                android:textColor="#0F172A"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <!-- المحتوى: لوحة جانبية + ورقة المستند / الكود -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -114,8 +186,8 @@
             android:background="#FFFFFF"
             android:elevation="3dp"
             android:gravity="top|start"
-            android:hint="ابدأ بكتابة مستندك هنا..."
-            android:inputType="textMultiLine|textCapSentences"
+            android:hint="ابدأ بكتابة مستندك أو الكود هنا..."
+            android:inputType="textMultiLine|textNoSuggestions"
             android:layoutDirection="locale"
             android:padding="16dp"
             android:textColor="#0F172A"
@@ -131,7 +203,7 @@
         android:background="#F4F6F9"
         android:paddingHorizontal="14dp"
         android:paddingVertical="7dp"
-        android:text="الكلمات: 0   |   الأحرف: 0"
+        android:text="مستند | الكلمات: 0 | الأحرف: 0"
         android:textColor="#475569"
         android:textSize="12sp" />
 

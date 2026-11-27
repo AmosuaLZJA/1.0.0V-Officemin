@@ -1,1157 +1,1769 @@
 #!/usr/bin/env python3
-import datetime
+"""
+MiniOffice — a modern, LibreOffice-inspired productivity suite for Linux ARM64.
+
+Features:
+  • Calc workspace   : spreadsheet grid (A..P × 1..30), formulas (=SUM, =AVG, ...),
+                       number formats, column sorting, multiple sheet tabs.
+  • Code workspace   : Python / JavaScript editor with syntax highlighting,
+                       snippet autocomplete, outline panel, embedded runner.
+  • Settings         : persisted to ~/.config/minioffice/settings.json.
+  • Themes           : clean Light / Dark palettes.
+
+Standard library only (tkinter / ttk). No external dependencies.
+"""
+
 import json
 import os
 import re
 import subprocess
 import tempfile
+import threading
 import tkinter as tk
-from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
+from tkinter import ttk, filedialog, messagebox
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Constants & configuration
+# ─────────────────────────────────────────────────────────────────────────────
+
+APP_NAME = "MiniOffice"
+APP_VERSION = "2.0"
 CONFIG_DIR = os.path.expanduser("~/.config/minioffice")
-CONFIG_FILE = os.path.join(CONFIG_DIR, "settings.json")
+SETTINGS_FILE = os.path.join(CONFIG_DIR, "settings.json")
+DEFAULT_SHEET = "Sheet1"
+NUM_ROWS, NUM_COLS = 30, 16
+COLS = [chr(ord("A") + i) for i in range(NUM_COLS)]
+ROWS = list(range(1, NUM_ROWS + 1))
 
-COLS = 16
-ROWS = 30
+DEFAULT_SETTINGS = {
+    "theme": "light",
+    "font_family": "Noto Sans",
+    "font_size": 10,
+    "mono_font_family": "DejaVu Sans Mono",
+    "mono_font_size": 11,
+    "workspace": "calc",
+    "language": "python",
+    "indent_spaces": 4,
+    "autocomplete": True,
+}
 
-PYTHON_SNIPPETS = {
-    "pr": ("print()", "print($cursor$)"),
-    "im": ("import ", "import $cursor$"),
-    "fr": ("from ... import ...", "from $cursor$ import "),
-    "def": ("def function_name():", "def $cursor$():\n    pass\n"),
-    "cl": ("class ClassName:", "class $cursor$:\n    def __init__(self):\n        pass\n"),
-    "if": ("if condition:", "if $cursor$:\n    pass\n"),
-    "elif": ("elif condition:", "elif $cursor$:\n    pass\n"),
-    "el": ("else:", "else:\n    pass\n"),
-    "for": ("for item in items:", "for $cursor$ in items:\n    pass\n"),
-    "wh": ("while condition:", "while $cursor$:\n    pass\n"),
-    "ret": ("return ", "return $cursor$"),
-    "try": ("try / except", "try:\n    $cursor$\nexcept Exception as e:\n    print(e)\n"),
-    "main": ("if __name__ == '__main__':", "if __name__ == '__main__':\n    $cursor$\n"),
+PALETTES = {
+    "light": {
+        "bg": "#f5f6f8",
+        "surface": "#ffffff",
+        "surface_alt": "#eef1f5",
+        "border": "#d5d9e0",
+        "fg": "#1f2328",
+        "fg_muted": "#5b6472",
+        "accent": "#2d6cb5",
+        "accent_hover": "#3b7dc9",
+        "accent_fg": "#ffffff",
+        "selection": "#cfe2ff",
+        "selection_fg": "#0d1f33",
+        "grid_header": "#e8ecf2",
+        "grid_line": "#e3e6eb",
+        "code_bg": "#ffffff",
+        "code_fg": "#1f2328",
+        "kw": "#a626a4",
+        "str": "#50a14f",
+        "com": "#8a9199",
+        "num": "#986801",
+        "err": "#c0392b",
+        "tab_active": "#ffffff",
+        "tab_inactive": "#e6eaf0",
+    },
+    "dark": {
+        "bg": "#1e1f22",
+        "surface": "#26282c",
+        "surface_alt": "#2f3237",
+        "border": "#3c4046",
+        "fg": "#e4e6eb",
+        "fg_muted": "#9aa0a6",
+        "accent": "#4a9eff",
+        "accent_hover": "#61b0ff",
+        "accent_fg": "#0b1a2b",
+        "selection": "#1d4f8c",
+        "selection_fg": "#ffffff",
+        "grid_header": "#303338",
+        "grid_line": "#3c4046",
+        "code_bg": "#1b1c1f",
+        "code_fg": "#e4e6eb",
+        "kw": "#c678dd",
+        "str": "#98c379",
+        "com": "#7a7f87",
+        "num": "#d19a66",
+        "err": "#e06c75",
+        "tab_active": "#26282c",
+        "tab_inactive": "#2f3237",
+    },
+}
+
+PY_KEYWORDS = {
+    "def", "class", "import", "from", "as", "if", "elif", "else", "for", "while",
+    "return", "try", "except", "finally", "with", "pass", "break", "continue",
+    "and", "or", "not", "in", "is", "None", "True", "False", "lambda", "yield",
+    "raise", "global", "nonlocal", "assert", "del", "async", "await",
+}
+
+JS_KEYWORDS = {
+    "function", "var", "let", "const", "if", "else", "for", "while", "do",
+    "switch", "case", "break", "continue", "return", "try", "catch", "finally",
+    "throw", "new", "this", "class", "extends", "import", "export", "from",
+    "default", "async", "await", "yield", "typeof", "instanceof", "in", "of",
+    "null", "undefined", "true", "false", "void", "delete", "static", "get",
+    "set", "super", "console",
+}
+
+PY_SNIPPETS = {
+    "pr":    "print()",
+    "im":    "import ",
+    "def":   "def name():\n    pass",
+    "cl":    "class Name:\n    def __init__(self):\n        pass",
+    "if":    "if condition:\n    pass",
+    "for":   "for i in range(10):\n    pass",
+    "ret":   "return ",
+    "try":   "try:\n    pass\nexcept Exception as e:\n    print(e)",
+    "while": "while condition:\n    pass",
 }
 
 JS_SNIPPETS = {
-    "pr": ("console.log()", "console.log($cursor$);"),
-    "clg": ("console.log()", "console.log($cursor$);"),
-    "im": ("import ... from '...'", "import $cursor$ from '';"),
-    "fn": ("function name() {}", "function $cursor$() {\n  \n}\n"),
-    "afn": ("const fn = () => {}", "const $cursor$ = () => {\n  \n};\n"),
-    "const": ("const x = ", "const $cursor$ = ;"),
-    "let": ("let x = ", "let $cursor$ = ;"),
-    "if": ("if (cond) {}", "if ($cursor$) {\n  \n}\n"),
-    "for": ("for (let i = 0; i < n; i++)", "for (let i = 0; i < $cursor$; i++) {\n  \n}\n"),
-    "ret": ("return ", "return $cursor$;"),
-    "try": ("try / catch", "try {\n  $cursor$\n} catch (err) {\n  console.error(err);\n}\n"),
-    "cls": ("class Name {}", "class $cursor$ {\n  constructor() {}\n}\n"),
+    "fn":      "function name() {\n    \n}",
+    "cl":      "class Name {\n    constructor() {\n        \n    }\n}",
+    "if":      "if (condition) {\n    \n}",
+    "for":     "for (let i = 0; i < n; i++) {\n    \n}",
+    "ret":     "return ",
+    "try":     "try {\n    \n} catch (e) {\n    console.error(e);\n}",
+    "arrow":   "const fn = () => {\n    \n};",
+    "console": "console.log()",
 }
 
+SAMPLE_CODE = {
+    "python": (
+        "# Welcome to MiniOffice Code — Python\n"
+        "# Press Ctrl+R or click Run to execute.\n\n"
+        "def greet(name):\n"
+        "    return f\"Hello, {name}!\"\n\n"
+        "class Counter:\n"
+        "    def __init__(self):\n"
+        "        self.count = 0\n\n"
+        "    def increment(self):\n"
+        "        self.count += 1\n"
+        "        return self.count\n\n\n"
+        "if __name__ == \"__main__\":\n"
+        "    print(greet(\"MiniOffice\"))\n"
+        "    c = Counter()\n"
+        "    for _ in range(3):\n"
+        "        print(\"count =\", c.increment())\n"
+    ),
+    "javascript": (
+        "// Welcome to MiniOffice Code — JavaScript\n"
+        "// Press Ctrl+R or click Run to execute.\n\n"
+        "function greet(name) {\n"
+        "    return `Hello, ${name}!`;\n"
+        "}\n\n"
+        "class Counter {\n"
+        "    constructor() {\n"
+        "        this.count = 0;\n"
+        "    }\n"
+        "    increment() {\n"
+        "        this.count += 1;\n"
+        "        return this.count;\n"
+        "    }\n"
+        "}\n\n"
+        "console.log(greet(\"MiniOffice\"));\n"
+        "const c = new Counter();\n"
+        "for (let i = 0; i < 3; i++) {\n"
+        "    console.log(\"count =\", c.increment());\n"
+        "}\n"
+    ),
+}
 
-class MiniOfficeLinuxSuite:
-    def __init__(self, root: tk.Tk):
+# ─────────────────────────────────────────────────────────────────────────────
+# Settings helpers
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def load_settings():
+    data = {}
+    try:
+        with open(SETTINGS_FILE) as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+    for k, v in DEFAULT_SETTINGS.items():
+        data.setdefault(k, v)
+    return data
+
+
+def save_settings(settings):
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(SETTINGS_FILE, "w") as f:
+            json.dump(settings, f, indent=2)
+    except Exception as e:
+        print("MiniOffice: could not save settings:", e)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Formula helpers
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def col_to_num(letter):
+    n = 0
+    for ch in letter:
+        n = n * 26 + (ord(ch) - ord("A") + 1)
+    return n
+
+
+def num_to_col(n):
+    s = ""
+    while n > 0:
+        n, r = divmod(n - 1, 26)
+        s = chr(ord("A") + r) + s
+    return s
+
+
+def parse_range(spec):
+    m = re.match(r"^([A-Z]+)(\d+):([A-Z]+)(\d+)$", spec.strip())
+    if not m:
+        return []
+    c1, r1, c2, r2 = m.group(1), int(m.group(2)), m.group(3), int(m.group(4))
+    cn1, cn2 = col_to_num(c1), col_to_num(c2)
+    refs = []
+    for c in range(min(cn1, cn2), max(cn1, cn2) + 1):
+        for r in range(min(r1, r2), max(r1, r2) + 1):
+            refs.append(num_to_col(c) + str(r))
+    return refs
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Main application
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class MiniOfficeApp:
+    def __init__(self, root):
         self.root = root
-        self.root.title("MiniOffice Suite - Linux Edition")
-        self.root.geometry("1120x720")
-
-        self.settings = self.load_settings()
+        self.settings = load_settings()
+        self.palette = PALETTES[self.settings["theme"]]
         self.current_file = None
-        self.workspace_mode = self.settings.get("workspace_mode", "calc")  # "calc" or "code"
-        self.lang = self.settings.get("lang", "Python")
-        self.font_family = self.settings.get("font_family", "Noto Sans")
-        self.font_size = self.settings.get("font_size", 11)
-        self.indent_spaces = self.settings.get("indent_spaces", 4)
-        self.dark_theme = self.settings.get("dark_theme", False)
-        self.auto_complete_enabled = self.settings.get("auto_complete_enabled", True)
+        self._menus = []
+        self._highlight_job = None
+        self._outline_job = None
+        self._active_edit = None
 
-        self.sheets = {"Sheet1": {}}
-        self.sheet_order = ["Sheet1"]
-        self.active_sheet = "Sheet1"
-        self.selected_cell = (0, 0)
-        self.cell_entries = {}
-        self.autocomplete_items = []
+        # Workspace data
+        self.sheets = {DEFAULT_SHEET: {"cells": {}, "formats": {}}}
+        self.current_sheet = DEFAULT_SHEET
+        self.current_cell = "A1"
 
-        self.style = ttk.Style(self.root)
-        try:
-            self.style.theme_use("clam")
-        except Exception:
-            pass
+        # Widget handles populated during _build_ui
+        self.code_editor = None
+        self.output_text = None
+        self.name_box = None
+        self.formula_entry = None
+        self.grid = None
+        self.outline = None
+        self.notebook = None
+        self.sheet_tab_frame = None
 
-        self.build_menubar()
-        self.build_toolbars()
-        self.build_formula_bar()
-        self.build_main_workspace()
-        self.build_sheet_bar()
-        self.build_status_bar()
+        self._build_fonts()
+        self._build_ui()
+        self._apply_theme()
 
-        self.apply_theme()
+        # Restore workspace tab
+        if self.settings.get("workspace") == "code":
+            self.notebook.select(1)
+        else:
+            self.notebook.select(0)
+
         self.refresh_grid()
-        self.refresh_code_outline()
-        self.update_status()
+        self._load_workspace_text()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
-    def load_settings(self):
-        default = {
-            "workspace_mode": "calc",
-            "lang": "Python",
-            "font_family": "Noto Sans",
-            "font_size": 11,
-            "indent_spaces": 4,
-            "dark_theme": False,
-            "auto_complete_enabled": True,
+    # ─────────────────────────────────────────────────────────────
+    # Fonts
+    # ─────────────────────────────────────────────────────────────
+    def _build_fonts(self):
+        import tkinter.font as tkfont
+
+        available = set(tkfont.families())
+        base = next(
+            (c for c in (self.settings["font_family"], "Noto Sans", "DejaVu Sans", "Arial")
+             if c in available),
+            "TkDefaultFont",
+        )
+        mono = next(
+            (c for c in (self.settings["mono_font_family"], "DejaVu Sans Mono",
+                         "Liberation Mono", "Courier New")
+             if c in available),
+            "TkFixedFont",
+        )
+        s = self.settings["font_size"]
+        ms = self.settings["mono_font_size"]
+        self.fonts = {
+            "base": (base, s),
+            "bold": (base, s, "bold"),
+            "small": (base, s - 1),
+            "header": (base, s + 1, "bold"),
+            "mono": (mono, ms),
+            "mono_bold": (mono, ms, "bold"),
         }
-        try:
-            if os.path.exists(CONFIG_FILE):
-                with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-                    default.update(json.load(f))
-        except Exception:
-            pass
-        return default
 
-    def save_settings(self):
-        try:
-            os.makedirs(CONFIG_DIR, exist_ok=True)
-            with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-                json.dump(self.settings, f, indent=2)
-        except Exception as e:
-            messagebox.showwarning("Warning", f"Failed to save settings: {e}")
+    # ─────────────────────────────────────────────────────────────
+    # UI construction
+    # ─────────────────────────────────────────────────────────────
+    def _build_ui(self):
+        self.root.title(f"{APP_NAME} — LibreOffice-inspired productivity suite")
+        self.root.geometry("1240x820")
+        self.root.minsize(900, 600)
 
-    # =====================================================
-    #  Spreadsheet Helpers & Formula Engine
-    # =====================================================
+        self._build_menu()
+        self._build_toolbar()
 
-    @staticmethod
-    def col_label(col_idx: int) -> str:
-        name = ""
-        c = col_idx + 1
-        while c > 0:
-            c, rem = divmod(c - 1, 26)
-            name = chr(65 + rem) + name
-        return name
+        self.notebook = ttk.Notebook(self.root)
+        self.notebook.pack(fill="both", expand=True, padx=6, pady=(2, 0))
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
-    def cell_ref(self, r: int, c: int) -> str:
-        return f"{self.col_label(c)}{r + 1}"
+        self._build_calc_tab()
+        self._build_code_tab()
+        self._build_statusbar()
 
-    def get_cell_meta(self, r: int, c: int) -> dict:
-        sheet_data = self.sheets[self.active_sheet]
-        key = (r, c)
-        if key not in sheet_data:
-            sheet_data[key] = {
-                "value": "",
-                "bold": False,
-                "italic": False,
-                "underline": False,
-                "fg": None,
-                "bg": None,
-                "align": "w",
-                "num_fmt": "general",
-            }
-        return sheet_data[key]
+        # Keyboard shortcuts
+        self.root.bind("<Control-n>", lambda e: (self._new_file(), "break")[1])
+        self.root.bind("<Control-o>", lambda e: (self._open_file(), "break")[1])
+        self.root.bind("<Control-s>", lambda e: (self._save_file(), "break")[1])
+        self.root.bind("<Control-r>", lambda e: (self._run_code(), "break")[1])
+        self.root.bind("<Control-Key-1>", lambda e: self.notebook.select(0))
+        self.root.bind("<Control-Key-2>", lambda e: self.notebook.select(1))
 
-    def eval_cell_display(self, r: int, c: int, visited=None) -> str:
-        if visited is None:
-            visited = set()
-        if (r, c) in visited:
-            return "#CIRCULAR!"
-        visited.add((r, c))
-
-        meta = self.get_cell_meta(r, c)
-        raw = str(meta.get("value", ""))
-        num_fmt = meta.get("num_fmt", "general")
-
-        val_str = raw
-        if raw.startswith("="):
-            expr = raw[1:].strip()
-            try:
-                if expr.upper().startswith("SUM(") and expr.endswith(")"):
-                    total = self._eval_range_sum(expr[4:-1].strip(), visited)
-                    val_str = f"{total:g}"
-                elif expr.upper().startswith("AVG(") and expr.endswith(")"):
-                    vals = self._eval_range_values(expr[4:-1].strip(), visited)
-                    avg = sum(vals) / len(vals) if vals else 0.0
-                    val_str = f"{avg:g}"
-                else:
-                    res = eval(expr, {"__builtins__": {}})
-                    val_str = f"{res:g}" if isinstance(res, float) else str(res)
-            except Exception:
-                val_str = "#ERR"
-
-        try:
-            num = float(val_str)
-            if num_fmt == "currency":
-                return f"${num:,.2f}"
-            if num_fmt == "percent":
-                return f"{num * 100:.1f}%" if abs(num) <= 1 else f"{num:.1f}%"
-            if num_fmt == "dec_add":
-                return f"{num:.2f}"
-            if num_fmt == "dec_del":
-                return f"{round(num)}"
-        except ValueError:
-            pass
-
-        return val_str
-
-    def _parse_cell_coord(self, ref: str):
-        ref = ref.strip().upper()
-        letters = "".join(ch for ch in ref if ch.isalpha())
-        digits = "".join(ch for ch in ref if ch.isdigit())
-        if not letters or not digits:
-            return None
-        col = 0
-        for ch in letters:
-            col = col * 26 + (ord(ch) - 64)
-        return int(digits) - 1, col - 1
-
-    def _eval_range_values(self, range_expr: str, visited: set):
-        nums = []
-        current_cell = list(visited)[-1] if visited else None
-        for part in range_expr.split(","):
-            part = part.strip()
-            if ":" in part:
-                a, b = part.split(":", 1)
-                c1 = self._parse_cell_coord(a)
-                c2 = self._parse_cell_coord(b)
-                if c1 and c2:
-                    r_min, r_max = min(c1[0], c2[0]), max(c1[0], c2[0])
-                    c_min, c_max = min(c1[1], c2[1]), max(c1[1], c2[1])
-                    for rr in range(r_min, r_max + 1):
-                        for cc in range(c_min, c_max + 1):
-                            if (rr, cc) != current_cell:
-                                try:
-                                    nums.append(float(self.eval_cell_display(rr, cc, set(visited))))
-                                except ValueError:
-                                    pass
-            else:
-                coord = self._parse_cell_coord(part)
-                if coord and coord != current_cell:
-                    try:
-                        nums.append(float(self.eval_cell_display(coord[0], coord[1], set(visited))))
-                    except ValueError:
-                        pass
-                else:
-                    try:
-                        nums.append(float(part))
-                    except ValueError:
-                        pass
-        return nums
-
-    def _eval_range_sum(self, range_expr: str, visited: set) -> float:
-        return sum(self._eval_range_values(range_expr, visited))
-
-    # =====================================================
-    #  Menu Bar & Modern ttk Toolbars
-    # =====================================================
-
-    def build_menubar(self):
-        menubar = tk.Menu(self.root)
-
-        file_menu = tk.Menu(menubar, tearoff=0)
-        file_menu.add_command(label="New", command=self.new_file)
-        file_menu.add_command(label="Open...", command=self.open_file)
-        file_menu.add_command(label="Save", command=self.save_file)
-        file_menu.add_command(label="Save As...", command=self.save_file_as)
-        file_menu.add_separator()
-        file_menu.add_command(label="Exit", command=self.root.quit)
-        menubar.add_cascade(label="File", menu=file_menu)
-
-        edit_menu = tk.Menu(menubar, tearoff=0)
-        edit_menu.add_command(label="Find & Replace...", command=self.find_replace)
-        edit_menu.add_command(label="Clear Cell", command=self.clear_cell)
-        edit_menu.add_command(label="Insert Date/Time", command=self.insert_datetime)
-        menubar.add_cascade(label="Edit", menu=edit_menu)
-
-        view_menu = tk.Menu(menubar, tearoff=0)
-        view_menu.add_command(label="Toggle Calc / Code Mode", command=self.toggle_workspace_mode)
-        view_menu.add_command(label="Toggle Dark Theme", command=self.toggle_theme)
-        view_menu.add_command(label="Zoom In (+1)", command=lambda: self.change_font(1))
-        view_menu.add_command(label="Zoom Out (-1)", command=lambda: self.change_font(-1))
-        menubar.add_cascade(label="View", menu=view_menu)
-
-        format_menu = tk.Menu(menubar, tearoff=0)
-        format_menu.add_command(label="Bold", command=self.toggle_bold)
-        format_menu.add_command(label="Italic", command=self.toggle_italic)
-        format_menu.add_command(label="Underline", command=self.toggle_underline)
-        format_menu.add_separator()
-        format_menu.add_command(label="Align Left", command=lambda: self.set_align("w"))
-        format_menu.add_command(label="Align Center", command=lambda: self.set_align("center"))
-        format_menu.add_command(label="Align Right", command=lambda: self.set_align("e"))
-        format_menu.add_separator()
-        format_menu.add_command(label="Currency ($)", command=lambda: self.set_num_fmt("currency"))
-        format_menu.add_command(label="Percent (%)", command=lambda: self.set_num_fmt("percent"))
-        format_menu.add_command(label="Add Decimal (.00)", command=lambda: self.set_num_fmt("dec_add"))
-        format_menu.add_command(label="Delete Decimal", command=lambda: self.set_num_fmt("dec_del"))
-        menubar.add_cascade(label="Format", menu=format_menu)
-
-        code_menu = tk.Menu(menubar, tearoff=0)
-        code_menu.add_command(label="Switch to Code IDE", command=lambda: self.set_workspace_mode("code"))
-        code_menu.add_command(label="Switch to Calc Sheet", command=lambda: self.set_workspace_mode("calc"))
-        code_menu.add_command(label="Language: Python", command=lambda: self.set_lang("Python"))
-        code_menu.add_command(label="Language: JavaScript", command=lambda: self.set_lang("JavaScript"))
-        code_menu.add_command(label="Run Code in Terminal", command=self.run_code_in_terminal)
-        code_menu.add_command(label="Insert Code Template", command=self.insert_code_template)
-        menubar.add_cascade(label="Code (PY/JS)", menu=code_menu)
-
-        tools_menu = tk.Menu(menubar, tearoff=0)
-        tools_menu.add_command(label="Settings...", command=self.open_settings_dialog)
-        tools_menu.add_command(label="Statistics", command=self.show_stats)
-        menubar.add_cascade(label="Tools", menu=tools_menu)
-
-        self.root.config(menu=menubar)
-
-    def build_toolbars(self):
-        self.toolbar_top = ttk.Frame(self.root, padding=(6, 4))
-        self.toolbar_top.pack(fill=tk.X)
-
-        top_buttons = [
-            ("New", self.new_file),
-            ("Open", self.open_file),
-            ("Save", self.save_file),
-            ("sep", None),
-            ("Find", self.find_replace),
-            ("Clear", self.clear_cell),
-            ("sep", None),
-            ("Calc / Code", self.toggle_workspace_mode),
-            ("PY / JS", self.cycle_lang),
-            ("Run", self.run_code_in_terminal),
-            ("Snippet", self.insert_code_template),
-            ("sep", None),
-            ("Theme", self.toggle_theme),
-            ("Settings", self.open_settings_dialog),
-        ]
-        for label, cmd in top_buttons:
-            if label == "sep":
-                ttk.Separator(self.toolbar_top, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=5)
-            else:
-                ttk.Button(self.toolbar_top, text=label, command=cmd).pack(side=tk.LEFT, padx=2)
-
-        self.toolbar_fmt = ttk.Frame(self.root, padding=(6, 3))
-        self.toolbar_fmt.pack(fill=tk.X)
-
-        self.font_var = tk.StringVar(value=self.font_family)
-        font_combo = ttk.Combobox(
-            self.toolbar_fmt,
-            textvariable=self.font_var,
-            values=["Noto Sans", "DejaVu Sans", "Liberation Sans", "DejaVu Sans Mono"],
-            width=15,
-            state="readonly",
+    # ── Menu ────────────────────────────────────────────────────
+    def _build_menu(self):
+        p = self.palette
+        menubar = tk.Menu(
+            self.root, bg=p["surface_alt"], fg=p["fg"],
+            activebackground=p["accent"], activeforeground=p["accent_fg"],
+            bd=0, relief="flat",
         )
-        font_combo.pack(side=tk.LEFT, padx=2)
-        font_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_font_family_change(self.font_var.get()))
+        self.root.configure(menu=menubar)
+        self.menubar = menubar
+        self._menus.append(menubar)
 
-        self.size_var = tk.StringVar(value=str(self.font_size))
-        size_combo = ttk.Combobox(
-            self.toolbar_fmt,
-            textvariable=self.size_var,
-            values=["9", "10", "11", "12", "14", "16", "18", "20"],
-            width=5,
-            state="readonly",
-        )
-        size_combo.pack(side=tk.LEFT, padx=2)
-        size_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_font_size_change(self.size_var.get()))
+        def sub(label):
+            m = tk.Menu(
+                menubar, tearoff=0, bg=p["surface"], fg=p["fg"],
+                activebackground=p["accent"], activeforeground=p["accent_fg"],
+                bd=0, relief="flat",
+            )
+            menubar.add_cascade(label=label, menu=m)
+            self._menus.append(m)
+            return m
 
-        ttk.Separator(self.toolbar_fmt, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=5)
+        file_m = sub("File")
+        file_m.add_command(label="New                  Ctrl+N", command=self._new_file)
+        file_m.add_command(label="Open…                Ctrl+O", command=self._open_file)
+        file_m.add_command(label="Save                 Ctrl+S", command=self._save_file)
+        file_m.add_command(label="Save As…", command=self._save_file_as)
+        file_m.add_separator()
+        file_m.add_command(label="Export CSV…", command=self._export_csv)
+        file_m.add_separator()
+        file_m.add_command(label="Quit", command=self._on_close)
 
-        fmt_buttons = [
-            ("B", self.toggle_bold),
-            ("I", self.toggle_italic),
-            ("U", self.toggle_underline),
-            ("sep", None),
-            ("FG", self.pick_fg_color),
-            ("BG", self.pick_bg_color),
-            ("sep", None),
-            ("Left", lambda: self.set_align("w")),
-            ("Center", lambda: self.set_align("center")),
-            ("Right", lambda: self.set_align("e")),
-            ("sep", None),
-            ("$", lambda: self.set_num_fmt("currency")),
-            ("%", lambda: self.set_num_fmt("percent")),
-            (".00", lambda: self.set_num_fmt("dec_add")),
-            (".0", lambda: self.set_num_fmt("dec_del")),
-            ("sep", None),
-            ("A-Z", lambda: self.sort_selected_col(False)),
-            ("Z-A", lambda: self.sort_selected_col(True)),
-            ("Reset", self.reset_cell_style),
-        ]
-        for label, cmd in fmt_buttons:
-            if label == "sep":
-                ttk.Separator(self.toolbar_fmt, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=4)
-            else:
-                ttk.Button(self.toolbar_fmt, text=label, width=4 if len(label) <= 3 else 6, command=cmd).pack(
-                    side=tk.LEFT, padx=1
-                )
+        edit_m = sub("Edit")
+        edit_m.add_command(label="Undo        Ctrl+Z", command=self._toolbar_undo)
+        edit_m.add_command(label="Redo        Ctrl+Shift+Z", command=self._toolbar_redo)
+        edit_m.add_separator()
+        edit_m.add_command(label="Cut         Ctrl+X", command=lambda: self._focus_event("<<Cut>>"))
+        edit_m.add_command(label="Copy        Ctrl+C", command=lambda: self._focus_event("<<Copy>>"))
+        edit_m.add_command(label="Paste       Ctrl+V", command=lambda: self._focus_event("<<Paste>>"))
+        edit_m.add_separator()
+        edit_m.add_command(label="Select All  Ctrl+A", command=self._select_all)
 
-    def build_formula_bar(self):
-        self.formula_bar = ttk.Frame(self.root, padding=(6, 3))
-        self.formula_bar.pack(fill=tk.X)
+        view_m = sub("View")
+        view_m.add_command(label="Light Theme",
+                           command=lambda: self._set_theme("light"))
+        view_m.add_command(label="Dark Theme",
+                           command=lambda: self._set_theme("dark"))
+        view_m.add_separator()
+        view_m.add_command(label="Refresh Grid", command=self.refresh_grid)
+        view_m.add_command(label="Refresh Outline", command=self._update_outline)
 
-        self.name_box = ttk.Entry(self.formula_bar, width=8, justify="center")
-        self.name_box.pack(side=tk.LEFT, padx=(0, 6))
-        self.name_box.insert(0, "A1")
+        insert_m = sub("Insert")
+        insert_m.add_command(label="Function: SUM",
+                             command=lambda: self._insert_function("SUM"))
+        insert_m.add_command(label="Function: AVG",
+                             command=lambda: self._insert_function("AVG"))
+        insert_m.add_command(label="Function: MIN",
+                             command=lambda: self._insert_function("MIN"))
+        insert_m.add_command(label="Function: MAX",
+                             command=lambda: self._insert_function("MAX"))
+        insert_m.add_separator()
+        insert_m.add_command(label="New Sheet", command=self._add_sheet)
+
+        format_m = sub("Format")
+        format_m.add_command(label="Currency   $",
+                             command=lambda: self._apply_format("currency"))
+        format_m.add_command(label="Percent    %",
+                             command=lambda: self._apply_format("percent"))
+        format_m.add_command(label="Decimal    0.00",
+                             command=lambda: self._apply_format("decimal"))
+        format_m.add_separator()
+        format_m.add_command(label="Clear Format",
+                             command=lambda: self._apply_format(None))
+
+        style_m = sub("Styles")
+        style_m.add_command(label="Increase Font",
+                            command=lambda: self._change_font(+1))
+        style_m.add_command(label="Decrease Font",
+                            command=lambda: self._change_font(-1))
+        style_m.add_command(label="Reset Font Size",
+                            command=self._reset_font)
+
+        sheet_m = sub("Sheet")
+        sheet_m.add_command(label="New Sheet", command=self._add_sheet)
+        sheet_m.add_command(label="Rename Sheet", command=self._rename_sheet)
+        sheet_m.add_command(label="Delete Sheet", command=self._delete_sheet)
+        sheet_m.add_separator()
+        sheet_m.add_command(label="Sort Column Ascending",
+                            command=lambda: self._sort_column(True))
+        sheet_m.add_command(label="Sort Column Descending",
+                            command=lambda: self._sort_column(False))
+
+        data_m = sub("Data")
+        data_m.add_command(label="Sort Ascending",
+                           command=lambda: self._sort_column(True))
+        data_m.add_command(label="Sort Descending",
+                           command=lambda: self._sort_column(False))
+        data_m.add_separator()
+        data_m.add_command(label="Clear Sheet", command=self._clear_sheet)
+
+        code_m = sub("Code (PY/JS)")
+        code_m.add_command(label="Run                    Ctrl+R",
+                           command=self._run_code)
+        code_m.add_command(label="Toggle Language",
+                           command=self._toggle_language)
+        code_m.add_command(label="Refresh Outline",
+                           command=self._update_outline)
+        code_m.add_command(label="Clear Output",
+                           command=self._clear_output)
+
+        tools_m = sub("Tools")
+        tools_m.add_command(label="Settings…", command=self._open_settings)
+        tools_m.add_separator()
+        tools_m.add_command(label="Save Settings",
+                            command=lambda: save_settings(self.settings))
+
+        help_m = sub("Help")
+        help_m.add_command(label="Keyboard Shortcuts", command=self._show_shortcuts)
+        help_m.add_command(label="About MiniOffice", command=self._show_about)
+
+    # ── Toolbar ─────────────────────────────────────────────────
+    def _build_toolbar(self):
+        self.toolbar = ttk.Frame(self.root, style="SurfaceAlt.TFrame")
+        self.toolbar.pack(fill="x", padx=0, pady=0)
+
+        def btn(text, cmd, style="Toolbar.TButton", width=None):
+            b = ttk.Button(self.toolbar, text=text, command=cmd, style=style)
+            if width:
+                b.configure(width=width)
+            b.pack(side="left", padx=1, pady=3)
+            return b
+
+        def sep():
+            ttk.Separator(self.toolbar, orient="vertical").pack(
+                side="left", fill="y", padx=6, pady=6)
+
+        btn("New",  self._new_file)
+        btn("Open", self._open_file)
+        btn("Save", self._save_file)
+        sep()
+        btn("Undo", self._toolbar_undo)
+        btn("Redo", self._toolbar_redo)
+        sep()
+        btn("Σ", lambda: self._insert_function("SUM"), width=3)
+        btn("$", lambda: self._apply_format("currency"), width=3)
+        btn("%", lambda: self._apply_format("percent"), width=3)
+        btn(".00", lambda: self._apply_format("decimal"), width=4)
+        sep()
+        btn("A→Z", lambda: self._sort_column(True), width=4)
+        btn("Z→A", lambda: self._sort_column(False), width=4)
+        sep()
+        btn("▶ Run", self._run_code, style="Accent.Toolbar.TButton")
+
+    # ── Calc tab ────────────────────────────────────────────────
+    def _build_calc_tab(self):
+        self.calc_frame = ttk.Frame(self.notebook)
+        self.notebook.add(self.calc_frame, text="   Calc   ")
+
+        # Formula bar
+        fb = ttk.Frame(self.calc_frame, style="SurfaceAlt.TFrame")
+        fb.pack(fill="x")
+
+        self.name_box_var = tk.StringVar(value="A1")
+        self.name_box = ttk.Combobox(
+            fb, textvariable=self.name_box_var, width=8, style="NameBox.TCombobox")
+        self.name_box.pack(side="left", padx=(6, 4), pady=6)
         self.name_box.bind("<Return>", self._on_name_box_enter)
 
-        ttk.Label(self.formula_bar, text="fx").pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Label(fb, text="fx", style="Fx.TLabel").pack(side="left", padx=(2, 6))
 
-        self.formula_entry = ttk.Entry(self.formula_bar)
-        self.formula_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.formula_var = tk.StringVar()
+        self.formula_entry = ttk.Entry(fb, textvariable=self.formula_var)
+        self.formula_entry.pack(side="left", fill="x", expand=True,
+                                padx=(0, 6), pady=6)
         self.formula_entry.bind("<Return>", self._on_formula_enter)
+        self.formula_entry.bind("<KP_Enter>", self._on_formula_enter)
 
-    # =====================================================
-    #  Main Workspace: Spreadsheet Grid + Code IDE (PY/JS)
-    # =====================================================
+        # Grid
+        grid_frame = ttk.Frame(self.calc_frame, style="Surface.TFrame")
+        grid_frame.pack(fill="both", expand=True)
 
-    def build_main_workspace(self):
-        self.workspace_container = ttk.Frame(self.root)
-        self.workspace_container.pack(fill=tk.BOTH, expand=True)
+        self.grid = ttk.Treeview(
+            grid_frame, columns=COLS, show="tree headings",
+            selectmode="browse", height=NUM_ROWS)
+        self.grid.heading("#0", text="#")
+        self.grid.column("#0", width=42, minwidth=42, anchor="center", stretch=False)
+        for col in COLS:
+            self.grid.heading(col, text=col, anchor="center")
+            self.grid.column(col, width=82, minwidth=60, anchor="e", stretch=True)
 
-        # --- 1) Calc Spreadsheet Grid ---
-        self.calc_frame = ttk.Frame(self.workspace_container)
-        self.calc_frame.pack(fill=tk.BOTH, expand=True)
+        vsb = ttk.Scrollbar(grid_frame, orient="vertical", command=self.grid.yview)
+        hsb = ttk.Scrollbar(grid_frame, orient="horizontal", command=self.grid.xview)
+        self.grid.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
 
-        canvas = tk.Canvas(self.calc_frame, highlightthickness=0)
-        v_scroll = ttk.Scrollbar(self.calc_frame, orient=tk.VERTICAL, command=canvas.yview)
-        h_scroll = ttk.Scrollbar(self.calc_frame, orient=tk.HORIZONTAL, command=canvas.xview)
-        canvas.configure(yscrollcommand=v_scroll.set, xscrollcommand=h_scroll.set)
+        self.grid.grid(row=0, column=0, sticky="nsew")
+        vsb.grid(row=0, column=1, sticky="ns")
+        hsb.grid(row=1, column=0, sticky="ew")
+        grid_frame.rowconfigure(0, weight=1)
+        grid_frame.columnconfigure(0, weight=1)
 
-        v_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        h_scroll.pack(side=tk.BOTTOM, fill=tk.X)
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.grid.bind("<Button-1>", self._on_grid_click)
+        self.grid.bind("<Double-1>", self._on_grid_double_click)
+        self.grid.bind("<<TreeviewSelect>>", self._on_grid_select)
 
-        grid_inner = tk.Frame(canvas)
-        canvas.create_window((0, 0), window=grid_inner, anchor="nw")
-        grid_inner.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        # Sheet tabs
+        self.sheet_tab_frame = ttk.Frame(self.calc_frame, style="SurfaceAlt.TFrame")
+        self.sheet_tab_frame.pack(fill="x", pady=(2, 0))
+        self._refresh_sheet_tabs()
 
-        tk.Label(grid_inner, text="", width=5, relief=tk.FLAT, bg="#CBD5E1").grid(row=0, column=0, padx=1, pady=1)
-        for c in range(COLS):
-            tk.Label(
-                grid_inner,
-                text=self.col_label(c),
-                width=13,
-                relief=tk.FLAT,
-                bg="#E2E8F0",
-                fg="#0F172A",
-                font=(self.font_family, 9, "bold"),
-            ).grid(row=0, column=c + 1, sticky="nsew", padx=1, pady=1)
+    # ── Code tab ────────────────────────────────────────────────
+    def _build_code_tab(self):
+        self.code_frame = ttk.Frame(self.notebook)
+        self.notebook.add(self.code_frame, text="   Code   ")
 
-        for r in range(ROWS):
-            tk.Label(
-                grid_inner,
-                text=str(r + 1),
-                width=5,
-                relief=tk.FLAT,
-                bg="#E2E8F0",
-                fg="#0F172A",
-                font=(self.font_family, 9, "bold"),
-            ).grid(row=r + 1, column=0, sticky="nsew", padx=1, pady=1)
+        top = ttk.Frame(self.code_frame, style="SurfaceAlt.TFrame")
+        top.pack(fill="x")
 
-            for c in range(COLS):
-                ent = tk.Entry(grid_inner, width=13, relief=tk.FLAT, highlightthickness=1, highlightbackground="#CBD5E1")
-                ent.grid(row=r + 1, column=c + 1, sticky="nsew", padx=0.5, pady=0.5)
-                ent.bind("<FocusIn>", lambda _e, rr=r, cc=c: self.select_cell(rr, cc))
-                ent.bind("<Return>", lambda _e, rr=r, cc=c: self._on_cell_return(rr, cc))
-                self.cell_entries[(r, c)] = ent
+        ttk.Label(top, text="Language", style="Fx.TLabel").pack(
+            side="left", padx=(10, 6), pady=6)
 
-        # --- 2) Code IDE Frame (Shortcuts + Outline + Terminal Runner) ---
-        self.code_frame = ttk.Frame(self.workspace_container, padding=(6, 4))
+        self.lang_var = tk.StringVar(
+            value=self.settings.get("language", "python").capitalize())
+        self.lang_combo = ttk.Combobox(
+            top, textvariable=self.lang_var, values=["Python", "JavaScript"],
+            state="readonly", width=12)
+        self.lang_combo.pack(side="left", padx=(0, 12), pady=6)
+        self.lang_combo.bind("<<ComboboxSelected>>", self._on_language_change)
 
-        code_top = ttk.Frame(self.code_frame)
-        code_top.pack(fill=tk.X, pady=(0, 4))
+        ttk.Button(top, text="▶ Run", style="Accent.TButton",
+                   command=self._run_code).pack(side="left", padx=4, pady=6)
+        ttk.Button(top, text="Clear Output",
+                   command=self._clear_output).pack(side="left", padx=4, pady=6)
 
-        self.code_lang_badge = ttk.Label(code_top, text=f"Language: {self.lang}")
-        self.code_lang_badge.pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Label(top, text="Ctrl+R to run   ",
+                  style="Fx.TLabel").pack(side="right", padx=10)
 
-        ttk.Button(code_top, text="Python", command=lambda: self.set_lang("Python")).pack(side=tk.LEFT, padx=2)
-        ttk.Button(code_top, text="JavaScript", command=lambda: self.set_lang("JavaScript")).pack(side=tk.LEFT, padx=2)
-        ttk.Button(code_top, text="Insert Template", command=self.insert_code_template).pack(side=tk.LEFT, padx=4)
-        ttk.Button(code_top, text="Outline Refresh", command=self.refresh_code_outline).pack(side=tk.LEFT, padx=2)
-        ttk.Button(code_top, text="Run Code", command=self.run_code_in_terminal).pack(side=tk.LEFT, padx=6)
-        ttk.Button(code_top, text="Clear Terminal", command=self.clear_terminal).pack(side=tk.LEFT, padx=2)
-        ttk.Button(code_top, text="Back to Calc", command=lambda: self.set_workspace_mode("calc")).pack(side=tk.RIGHT)
+        paned = ttk.Panedwindow(self.code_frame, orient="vertical")
+        paned.pack(fill="both", expand=True, padx=6, pady=6)
 
-        # Vertical split: Top (Editor + Code Outline) / Bottom (Embedded Terminal)
-        v_pane = ttk.PanedWindow(self.code_frame, orient=tk.VERTICAL)
-        v_pane.pack(fill=tk.BOTH, expand=True)
+        # Editor pane with outline
+        editor_outer = ttk.Frame(paned, style="Surface.TFrame")
+        paned.add(editor_outer, weight=3)
 
-        h_pane = ttk.PanedWindow(v_pane, orient=tk.HORIZONTAL)
-        v_pane.add(h_pane, weight=3)
+        outline_side = ttk.Frame(editor_outer, style="SurfaceAlt.TFrame",
+                                 width=200)
+        outline_side.pack(side="left", fill="y", padx=(0, 4))
+        outline_side.pack_propagate(False)
 
-        # Code editor area + Autocomplete popup
-        editor_holder = ttk.Frame(h_pane)
-        h_pane.add(editor_holder, weight=4)
+        ttk.Label(outline_side, text="Outline",
+                  style="Header.TLabel").pack(fill="x", padx=8, pady=(8, 4))
+        self.outline = ttk.Treeview(outline_side, show="tree", selectmode="browse")
+        self.outline.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        self.outline.bind("<<TreeviewSelect>>", self._on_outline_select)
 
-        self.code_text = tk.Text(editor_holder, undo=True, wrap=tk.NONE, padx=12, pady=10)
-        code_v_scroll = ttk.Scrollbar(editor_holder, orient=tk.VERTICAL, command=self.code_text.yview)
-        code_h_scroll = ttk.Scrollbar(editor_holder, orient=tk.HORIZONTAL, command=self.code_text.xview)
-        self.code_text.configure(yscrollcommand=code_v_scroll.set, xscrollcommand=code_h_scroll.set)
+        editor_inner = ttk.Frame(editor_outer, style="Surface.TFrame")
+        editor_inner.pack(side="left", fill="both", expand=True)
 
-        code_v_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        code_h_scroll.pack(side=tk.BOTTOM, fill=tk.X)
-        self.code_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        p = self.palette
+        self.code_editor = tk.Text(
+            editor_inner, wrap="none", undo=True, font=self.fonts["mono"],
+            relief="flat", borderwidth=0, padx=12, pady=10,
+            bg=p["code_bg"], fg=p["code_fg"], insertbackground=p["fg"],
+            selectbackground=p["selection"], selectforeground=p["selection_fg"],
+            insertwidth=2, tabs="    ",
+        )
+        evsb = ttk.Scrollbar(editor_inner, orient="vertical",
+                             command=self.code_editor.yview)
+        ehsb = ttk.Scrollbar(editor_inner, orient="horizontal",
+                             command=self.code_editor.xview)
+        self.code_editor.configure(yscrollcommand=evsb.set,
+                                   xscrollcommand=ehsb.set)
+        self.code_editor.grid(row=0, column=0, sticky="nsew")
+        evsb.grid(row=0, column=1, sticky="ns")
+        ehsb.grid(row=1, column=0, sticky="ew")
+        editor_inner.rowconfigure(0, weight=1)
+        editor_inner.columnconfigure(0, weight=1)
 
-        self.code_text.bind("<KeyRelease>", self._on_code_key_release)
-        self.code_text.bind("<Tab>", self._on_code_tab)
-        self.code_text.bind("<Down>", self._on_autocomplete_nav)
-        self.code_text.bind("<Up>", self._on_autocomplete_nav)
-        self.code_text.bind("<Return>", self._on_autocomplete_enter)
-        self.code_text.bind("<Escape>", lambda _e: self.hide_autocomplete())
+        self.code_editor.bind("<KeyRelease>", self._on_editor_key)
+        self.code_editor.bind("<Tab>", self._on_editor_tab)
 
-        self.autocomplete_box = tk.Listbox(editor_holder, height=6, width=30, relief=tk.SOLID, borderwidth=1)
-        self.autocomplete_box.bind("<Double-Button-1>", lambda _e: self.apply_selected_autocomplete())
+        # Output pane
+        output_outer = ttk.Frame(paned, style="Surface.TFrame")
+        paned.add(output_outer, weight=1)
 
-        # Code Structure / Outline panel (Functions, Classes, Sections)
-        outline_holder = ttk.Frame(h_pane, padding=(6, 0))
-        h_pane.add(outline_holder, weight=1)
+        ttk.Label(output_outer, text="Terminal Output",
+                  style="Header.TLabel").pack(fill="x", padx=8, pady=(6, 2))
+        self.output_text = tk.Text(
+            output_outer, wrap="word", font=self.fonts["mono"], height=8,
+            relief="flat", borderwidth=0, padx=12, pady=8,
+            bg=p["code_bg"], fg=p["code_fg"], insertbackground=p["fg"],
+            selectbackground=p["selection"], selectforeground=p["selection_fg"],
+            state="disabled",
+        )
+        self.output_text.pack(fill="both", expand=True, padx=6, pady=(0, 6))
 
-        ttk.Label(outline_holder, text="Code Outline").pack(anchor="w", pady=(0, 4))
-        self.outline_list = tk.Listbox(outline_holder, relief=tk.FLAT, highlightthickness=1, highlightbackground="#CBD5E1")
-        self.outline_list.pack(fill=tk.BOTH, expand=True)
-        self.outline_list.bind("<<ListboxSelect>>", self._on_outline_select)
+    # ── Status bar ──────────────────────────────────────────────
+    def _build_statusbar(self):
+        bar = ttk.Frame(self.root, style="SurfaceAlt.TFrame")
+        bar.pack(fill="x", side="bottom")
+        self.status_var = tk.StringVar(value="Ready")
+        ttk.Label(bar, textvariable=self.status_var,
+                  style="Status.TLabel").pack(side="left", padx=12, pady=4)
+        self.cell_status_var = tk.StringVar(value="A1")
+        ttk.Label(bar, textvariable=self.cell_status_var,
+                  style="Status.TLabel").pack(side="right", padx=12, pady=4)
 
-        # Embedded Terminal Output Panel
-        term_holder = ttk.Frame(v_pane, padding=(0, 4, 0, 0))
-        v_pane.add(term_holder, weight=1)
-
-        ttk.Label(term_holder, text="Terminal Output").pack(anchor="w")
-        self.terminal_out = tk.Text(term_holder, height=7, state=tk.DISABLED, padx=10, pady=6)
-        self.terminal_out.pack(fill=tk.BOTH, expand=True)
-
-    # =====================================================
-    #  Autocomplete & Code Outline & Terminal Runner
-    # =====================================================
-
-    def _current_snippet_map(self) -> dict:
-        return PYTHON_SNIPPETS if self.lang == "Python" else JS_SNIPPETS
-
-    def _current_word_prefix(self) -> str:
-        line_prefix = self.code_text.get("insert linestart", "insert")
-        match = re.search(r"([A-Za-z_]+)$", line_prefix)
-        return match.group(1) if match else ""
-
-    def _on_code_key_release(self, event=None):
-        if event and event.keysym in ("Up", "Down", "Return", "Escape", "Tab"):
-            return
-        self.update_status()
-        self.refresh_code_outline()
-        if not self.auto_complete_enabled:
-            self.hide_autocomplete()
-            return
-
-        prefix = self._current_word_prefix().lower()
-        if len(prefix) < 2:
-            self.hide_autocomplete()
-            return
-
-        snips = self._current_snippet_map()
-        matches = [
-            (key, desc, tpl)
-            for key, (desc, tpl) in sorted(snips.items())
-            if key.startswith(prefix) or desc.lower().startswith(prefix)
-        ]
-        if not matches:
-            self.hide_autocomplete()
-            return
-
-        self.autocomplete_items = matches
-        self.autocomplete_box.delete(0, tk.END)
-        for key, desc, _ in matches:
-            self.autocomplete_box.insert(tk.END, f"{key}  ->  {desc}")
-
-        bbox = self.code_text.bbox("insert")
-        if bbox:
-            x, y, _w, h = bbox
-            self.autocomplete_box.place(x=x + 12, y=y + h + 10)
-            self.autocomplete_box.selection_clear(0, tk.END)
-            self.autocomplete_box.selection_set(0)
-            self.autocomplete_box.lift()
-
-    def hide_autocomplete(self):
-        self.autocomplete_box.place_forget()
-        self.autocomplete_items = []
-
-    def _on_autocomplete_nav(self, event):
-        if not self.autocomplete_box.winfo_ismapped():
-            return
-        cur = self.autocomplete_box.curselection()
-        idx = cur[0] if cur else 0
-        next_idx = min(len(self.autocomplete_items) - 1, idx + 1) if event.keysym == "Down" else max(0, idx - 1)
-        self.autocomplete_box.selection_clear(0, tk.END)
-        self.autocomplete_box.selection_set(next_idx)
-        return "break"
-
-    def _on_autocomplete_enter(self, _event):
-        if self.autocomplete_box.winfo_ismapped():
-            self.apply_selected_autocomplete()
-            return "break"
-        return None
-
-    def _on_code_tab(self, _event):
-        if self.autocomplete_box.winfo_ismapped():
-            self.apply_selected_autocomplete()
-            return "break"
-        self.code_text.insert(tk.INSERT, " " * self.indent_spaces)
-        return "break"
-
-    def apply_selected_autocomplete(self):
-        if not self.autocomplete_items:
-            self.hide_autocomplete()
-            return
-        sel = self.autocomplete_box.curselection()
-        idx = sel[0] if sel else 0
-        key, _desc, tpl = self.autocomplete_items[idx]
-
-        prefix = self._current_word_prefix()
-        if prefix:
-            start_idx = f"insert-{len(prefix)}c"
-            self.code_text.delete(start_idx, "insert")
-
-        expanded = tpl.replace("$cursor$", "")
-        cursor_offset = tpl.find("$cursor$")
-        insert_pos = self.code_text.index("insert")
-        self.code_text.insert(insert_pos, expanded)
-
-        if cursor_offset != -1:
-            target_pos = self.code_text.index(f"{insert_pos}+{cursor_offset}c")
-            self.code_text.mark_set("insert", target_pos)
-            self.code_text.see("insert")
-
-        self.hide_autocomplete()
-        self.refresh_code_outline()
-        self.update_status()
-
-    def refresh_code_outline(self):
-        self.outline_list.delete(0, tk.END)
-        self._outline_lines = []
-        lines = self.code_text.get("1.0", "end-1c").splitlines()
-        pattern = re.compile(r"^\s*(def |class |async def |function |const \w+\s*=|let \w+\s*=|#\s*==)")
-        for idx, line in enumerate(lines, start=1):
-            if pattern.match(line):
-                clean = line.strip()
-                self.outline_list.insert(tk.END, f"L{idx}: {clean}")
-                self._outline_lines.append(idx)
-
-    def _on_outline_select(self, _event):
-        sel = self.outline_list.curselection()
-        if not sel:
-            return
-        line_no = self._outline_lines[sel[0]]
-        self.code_text.mark_set("insert", f"{line_no}.0")
-        self.code_text.see(f"{line_no}.0")
-        self.code_text.focus_set()
-
-    def append_terminal(self, text: str):
-        self.terminal_out.configure(state=tk.NORMAL)
-        self.terminal_out.insert(tk.END, text)
-        self.terminal_out.see(tk.END)
-        self.terminal_out.configure(state=tk.DISABLED)
-
-    def clear_terminal(self):
-        self.terminal_out.configure(state=tk.NORMAL)
-        self.terminal_out.delete("1.0", tk.END)
-        self.terminal_out.configure(state=tk.DISABLED)
-
-    def run_code_in_terminal(self):
-        self.set_workspace_mode("code")
-        code_content = self.code_text.get("1.0", "end-1c")
-        if not code_content.strip():
-            self.append_terminal("[MiniOffice] Editor is empty.\n")
-            return
-
-        suffix = ".py" if self.lang == "Python" else ".js"
-        cmd = ["python3"] if self.lang == "Python" else ["node"]
-
-        self.append_terminal(f"\n$ {cmd[0]} <script{suffix}>\n")
+    # ─────────────────────────────────────────────────────────────
+    # Theming
+    # ─────────────────────────────────────────────────────────────
+    def _apply_theme(self):
+        p = self.palette
+        style = ttk.Style(self.root)
         try:
-            with tempfile.NamedTemporaryFile("w", suffix=suffix, delete=False, encoding="utf-8") as tmp:
-                tmp.write(code_content)
-                tmp_path = tmp.name
-
-            proc = subprocess.run(
-                cmd + [tmp_path],
-                capture_output=True,
-                text=True,
-                timeout=15,
-            )
-            if proc.stdout:
-                self.append_terminal(proc.stdout)
-            if proc.stderr:
-                self.append_terminal(proc.stderr)
-            self.append_terminal(f"[Exit code: {proc.returncode}]\n")
-        except FileNotFoundError:
-            self.append_terminal(f"[Error] '{cmd[0]}' is not installed on this system.\n")
-        except subprocess.TimeoutExpired:
-            self.append_terminal("[Error] Execution timed out (15s limit).\n")
-        finally:
-            try:
-                if "tmp_path" in locals() and os.path.exists(tmp_path):
-                    os.remove(tmp_path)
-            except Exception:
-                pass
-
-    # =====================================================
-    #  Sheet Bar & Status Bar
-    # =====================================================
-
-    def build_sheet_bar(self):
-        self.sheet_bar = ttk.Frame(self.root, padding=(6, 2))
-        self.sheet_bar.pack(fill=tk.X)
-        self.rebuild_sheet_tabs()
-
-    def rebuild_sheet_tabs(self):
-        for w in self.sheet_bar.winfo_children():
-            w.destroy()
-
-        ttk.Button(self.sheet_bar, text="+", width=3, command=self.add_sheet).pack(side=tk.LEFT, padx=(0, 6))
-        for s_name in self.sheet_order:
-            is_act = s_name == self.active_sheet
-            ttk.Button(
-                self.sheet_bar,
-                text=f"[{s_name}]" if is_act else s_name,
-                command=lambda name=s_name: self.switch_sheet(name),
-            ).pack(side=tk.LEFT, padx=2)
-
-    def build_status_bar(self):
-        self.status_bar = ttk.Label(self.root, anchor="w", padding=(10, 5))
-        self.status_bar.pack(fill=tk.X)
-
-    # =====================================================
-    #  Theme, Modes & Settings
-    # =====================================================
-
-    def apply_theme(self):
-        bg = "#0F172A" if self.dark_theme else "#FFFFFF"
-        fg = "#F1F5F9" if self.dark_theme else "#0F172A"
-        panel_bg = "#1E293B" if self.dark_theme else "#F8FAFC"
-
-        self.style.configure(".", font=(self.font_family, self.font_size), background=panel_bg, foreground=fg)
-        self.style.configure("TFrame", background=panel_bg)
-        self.style.configure("TLabel", background=panel_bg, foreground=fg)
-        self.style.configure("TButton", padding=(6, 3))
-
-        self.code_text.configure(
-            bg=bg,
-            fg=fg,
-            insertbackground="#38BDF8" if self.dark_theme else "#0F172A",
-            font=("DejaVu Sans Mono", self.font_size + 1),
-        )
-        self.terminal_out.configure(
-            bg="#020617" if self.dark_theme else "#F1F5F9",
-            fg="#38BDF8" if self.dark_theme else "#0F172A",
-            font=("DejaVu Sans Mono", max(9, self.font_size)),
-        )
-        self.outline_list.configure(
-            bg=bg,
-            fg=fg,
-            font=("DejaVu Sans Mono", max(9, self.font_size)),
-        )
-        self.autocomplete_box.configure(
-            bg=panel_bg,
-            fg=fg,
-            font=("DejaVu Sans Mono", max(9, self.font_size)),
-        )
-
-        if self.workspace_mode == "code":
-            self.calc_frame.pack_forget()
-            self.formula_bar.pack_forget()
-            self.sheet_bar.pack_forget()
-            self.code_frame.pack(fill=tk.BOTH, expand=True)
-        else:
-            self.hide_autocomplete()
-            self.code_frame.pack_forget()
-            if not self.formula_bar.winfo_manager():
-                self.formula_bar.pack(fill=tk.X, before=self.workspace_container)
-            if not self.sheet_bar.winfo_manager():
-                self.sheet_bar.pack(fill=tk.X, after=self.workspace_container)
-            self.calc_frame.pack(fill=tk.BOTH, expand=True)
-
-        self.code_lang_badge.configure(text=f"Language: {self.lang}")
-        self.refresh_grid()
-
-        self.settings["workspace_mode"] = self.workspace_mode
-        self.settings["lang"] = self.lang
-        self.settings["font_family"] = self.font_family
-        self.settings["font_size"] = self.font_size
-        self.settings["indent_spaces"] = self.indent_spaces
-        self.settings["dark_theme"] = self.dark_theme
-        self.settings["auto_complete_enabled"] = self.auto_complete_enabled
-        self.save_settings()
-
-    def _on_font_family_change(self, family: str):
-        self.font_family = family
-        self.apply_theme()
-
-    def _on_font_size_change(self, size_str: str):
-        try:
-            self.font_size = int(size_str)
-            self.apply_theme()
-        except ValueError:
+            style.theme_use("clam")
+        except tk.TclError:
             pass
 
-    def change_font(self, delta: int):
-        self.font_size = max(8, min(26, self.font_size + delta))
-        self.size_var.set(str(self.font_size))
-        self.apply_theme()
+        self.root.configure(background=p["bg"])
 
-    def toggle_workspace_mode(self):
-        self.workspace_mode = "code" if self.workspace_mode == "calc" else "calc"
-        self.apply_theme()
-        self.update_status()
+        # Base widgets
+        style.configure("TFrame", background=p["bg"])
+        style.configure("Surface.TFrame", background=p["surface"])
+        style.configure("SurfaceAlt.TFrame", background=p["surface_alt"])
+        style.configure("TLabel", background=p["bg"], foreground=p["fg"],
+                        font=self.fonts["base"])
+        style.configure("Surface.TLabel", background=p["surface"], foreground=p["fg"])
+        style.configure("Muted.TLabel", background=p["surface_alt"],
+                        foreground=p["fg_muted"], font=self.fonts["small"])
+        style.configure("Fx.TLabel", background=p["surface_alt"],
+                        foreground=p["fg_muted"], font=self.fonts["bold"])
+        style.configure("Header.TLabel", background=p["surface_alt"],
+                        foreground=p["fg"], font=self.fonts["header"])
+        style.configure("Status.TLabel", background=p["surface_alt"],
+                        foreground=p["fg_muted"], font=self.fonts["small"])
 
-    def set_workspace_mode(self, mode: str):
-        self.workspace_mode = mode
-        self.apply_theme()
-        self.update_status()
+        # Buttons
+        style.configure(
+            "TButton", background=p["surface_alt"], foreground=p["fg"],
+            bordercolor=p["border"], focuscolor=p["accent"],
+            font=self.fonts["base"], padding=(10, 5), relief="flat",
+        )
+        style.map(
+            "TButton",
+            background=[("active", p["accent"]), ("pressed", p["accent_hover"])],
+            foreground=[("active", p["accent_fg"]), ("pressed", p["accent_fg"])],
+        )
 
-    def set_lang(self, lang: str):
-        self.lang = lang
-        self.workspace_mode = "code"
-        self.apply_theme()
-        self.update_status()
+        style.configure("Toolbar.TButton", background=p["surface_alt"],
+                        foreground=p["fg"], borderwidth=0, relief="flat",
+                        padding=(9, 4), font=self.fonts["base"])
+        style.map("Toolbar.TButton",
+                  background=[("active", p["accent"]), ("pressed", p["accent_hover"])],
+                  foreground=[("active", p["accent_fg"]),
+                              ("pressed", p["accent_fg"])])
 
-    def cycle_lang(self):
-        self.set_lang("JavaScript" if self.lang == "Python" else "Python")
+        style.configure("Accent.TButton", background=p["accent"],
+                        foreground=p["accent_fg"], font=self.fonts["bold"],
+                        padding=(14, 6), borderwidth=0)
+        style.map("Accent.TButton",
+                  background=[("active", p["accent_hover"])])
 
-    def toggle_theme(self):
-        self.dark_theme = not self.dark_theme
-        self.apply_theme()
+        style.configure("Accent.Toolbar.TButton", background=p["accent"],
+                        foreground=p["accent_fg"], font=self.fonts["bold"],
+                        padding=(10, 4), borderwidth=0)
+        style.map("Accent.Toolbar.TButton",
+                  background=[("active", p["accent_hover"])])
 
-    def insert_code_template(self):
-        self.set_workspace_mode("code")
-        pad = " " * self.indent_spaces
-        if self.lang == "Python":
-            tpl = (
-                f"def greet(name: str):\n"
-                f"{pad}print(f'Hello {{name}} from MiniOffice Python!')\n\n\n"
-                f"if __name__ == '__main__':\n"
-                f"{pad}greet('Linux')\n"
-            )
+        style.configure("SheetTab.TButton", background=p["tab_inactive"],
+                        foreground=p["fg"], padding=(14, 4),
+                        font=self.fonts["base"], borderwidth=0)
+        style.map("SheetTab.TButton",
+                  background=[("active", p["accent"])],
+                  foreground=[("active", p["accent_fg"])])
+
+        style.configure("SheetTabSelected.TButton", background=p["tab_active"],
+                        foreground=p["accent"], padding=(14, 4),
+                        font=self.fonts["bold"], borderwidth=0)
+        style.map("SheetTabSelected.TButton",
+                  background=[("active", p["accent"])],
+                  foreground=[("active", p["accent_fg"])])
+
+        # Entries
+        style.configure("TEntry", fieldbackground=p["surface"],
+                        foreground=p["fg"], bordercolor=p["border"],
+                        insertcolor=p["fg"],
+                        selectbackground=p["selection"],
+                        selectforeground=p["selection_fg"],
+                        padding=(6, 3))
+        style.map("TEntry", bordercolor=[("focus", p["accent"])])
+
+        # Comboboxes
+        style.configure("TCombobox", fieldbackground=p["surface"],
+                        background=p["surface_alt"], foreground=p["fg"],
+                        arrowcolor=p["fg_muted"], bordercolor=p["border"],
+                        selectbackground=p["selection"],
+                        selectforeground=p["selection_fg"],
+                        padding=(6, 3))
+        style.map("TCombobox",
+                  fieldbackground=[("readonly", p["surface"])],
+                  bordercolor=[("focus", p["accent"])])
+        style.configure("NameBox.TCombobox", font=self.fonts["mono"])
+
+        # Notebook
+        style.configure("TNotebook", background=p["bg"], borderwidth=0,
+                        tabmargins=(6, 6, 6, 0))
+        style.configure("TNotebook.Tab", background=p["surface_alt"],
+                        foreground=p["fg_muted"], padding=(18, 7),
+                        font=self.fonts["base"], borderwidth=0)
+        style.map(
+            "TNotebook.Tab",
+            background=[("selected", p["surface"]), ("active", p["accent"])],
+            foreground=[("selected", p["accent"]), ("active", p["accent_fg"])],
+        )
+
+        # Treeview
+        style.configure("Treeview", background=p["surface"],
+                        fieldbackground=p["surface"], foreground=p["fg"],
+                        rowheight=24, font=self.fonts["base"],
+                        bordercolor=p["border"], borderwidth=1)
+        style.configure("Treeview.Heading", background=p["grid_header"],
+                        foreground=p["fg"], font=self.fonts["bold"],
+                        relief="flat", borderwidth=0, padding=(6, 5))
+        style.map("Treeview.Heading",
+                  background=[("active", p["accent"])],
+                  foreground=[("active", p["accent_fg"])])
+        style.map("Treeview",
+                  background=[("selected", p["selection"])],
+                  foreground=[("selected", p["selection_fg"])])
+
+        style.configure("TSeparator", background=p["border"])
+        style.configure("TScrollbar", background=p["surface_alt"],
+                        troughcolor=p["bg"], bordercolor=p["border"],
+                        arrowcolor=p["fg_muted"])
+
+        # Menus
+        for m in self._menus:
+            try:
+                m.configure(bg=p["surface_alt"] if m is self.menubar else p["surface"],
+                            fg=p["fg"],
+                            activebackground=p["accent"],
+                            activeforeground=p["accent_fg"])
+            except tk.TclError:
+                pass
+
+        # Code editor & output
+        if self.code_editor:
+            self.code_editor.configure(
+                bg=p["code_bg"], fg=p["code_fg"], insertbackground=p["fg"],
+                selectbackground=p["selection"],
+                selectforeground=p["selection_fg"])
+            self.code_editor.tag_configure("kw", foreground=p["kw"])
+            self.code_editor.tag_configure("str", foreground=p["str"])
+            self.code_editor.tag_configure("com", foreground=p["com"])
+            self.code_editor.tag_configure("num", foreground=p["num"])
+
+        if self.output_text:
+            self.output_text.configure(
+                bg=p["code_bg"], fg=p["code_fg"], insertbackground=p["fg"],
+                selectbackground=p["selection"],
+                selectforeground=p["selection_fg"])
+            self.output_text.tag_configure("err", foreground=p["err"])
+            self.output_text.tag_configure("muted", foreground=p["fg_muted"])
+
+        # Re-highlight code
+        if self.code_editor:
+            text = self.code_editor.get("1.0", "end-1c")
+            self._highlight(text, self.lang_var.get().lower())
+
+    def _set_theme(self, theme):
+        if theme not in PALETTES:
+            return
+        self.settings["theme"] = theme
+        self.palette = PALETTES[theme]
+        save_settings(self.settings)
+        self._apply_theme()
+        self.status_var.set(f"{theme.capitalize()} theme applied")
+
+    # ─────────────────────────────────────────────────────────────
+    # Spreadsheet model helpers
+    # ─────────────────────────────────────────────────────────────
+    @property
+    def _sheet(self):
+        return self.sheets[self.current_sheet]
+
+    def get_raw(self, ref):
+        return self._sheet["cells"].get(ref, "")
+
+    def set_raw(self, ref, value):
+        if value == "":
+            self._sheet["cells"].pop(ref, None)
         else:
-            tpl = (
-                f"function greet(name) {{\n"
-                f"{pad}console.log(`Hello ${{name}} from MiniOffice JavaScript!`);\n"
-                f"}}\n\n"
-                f"greet('Linux');\n"
-            )
-        self.code_text.insert(tk.INSERT, tpl)
-        self.refresh_code_outline()
-        self.update_status()
+            self._sheet["cells"][ref] = value
 
-    def open_settings_dialog(self):
+    def get_numeric(self, ref, visiting=None):
+        raw = self.get_raw(ref)
+        if raw == "" or raw is None:
+            return None
+        val = self.get_value(ref, visiting)
+        if isinstance(val, (int, float)):
+            return float(val)
+        if isinstance(val, str):
+            if val in ("#ERR", "#CIRC"):
+                return None
+            try:
+                return float(val)
+            except ValueError:
+                return None
+        return None
+
+    def get_value(self, ref, visiting=None):
+        if visiting is None:
+            visiting = set()
+        if ref in visiting:
+            return "#CIRC"
+        raw = self.get_raw(ref)
+        if not isinstance(raw, str):
+            return raw
+        if raw.startswith("="):
+            visiting.add(ref)
+            try:
+                return self.evaluate(raw[1:], visiting)
+            except ZeroDivisionError:
+                return "#ERR"
+            except Exception:
+                return "#ERR"
+            finally:
+                visiting.discard(ref)
+        # Try to interpret as number for arithmetic use
+        try:
+            return float(raw)
+        except (ValueError, TypeError):
+            return raw
+
+    def evaluate(self, expr, visiting):
+        func_re = re.compile(
+            r"\b(SUM|AVG|AVERAGE|MIN|MAX|COUNT|ROUND)\s*\(([^()]*)\)", re.I)
+
+        def numeric_vals(args):
+            vals = []
+            for part in args.split(","):
+                part = part.strip()
+                if ":" in part:
+                    for r in parse_range(part):
+                        v = self.get_numeric(r, visiting)
+                        if v is not None:
+                            vals.append(v)
+                elif re.match(r"^[A-Z]+\d+$", part):
+                    v = self.get_numeric(part, visiting)
+                    if v is not None:
+                        vals.append(v)
+                else:
+                    try:
+                        vals.append(float(part))
+                    except ValueError:
+                        pass
+            return vals
+
+        def replace_func(m):
+            fn = m.group(1).upper()
+            args = m.group(2)
+            vals = numeric_vals(args)
+            if fn == "SUM":
+                return str(sum(vals))
+            if fn in ("AVG", "AVERAGE"):
+                return str(sum(vals) / len(vals)) if vals else "0"
+            if fn == "MIN":
+                return str(min(vals)) if vals else "0"
+            if fn == "MAX":
+                return str(max(vals)) if vals else "0"
+            if fn == "COUNT":
+                return str(len(vals))
+            if fn == "ROUND":
+                if len(vals) >= 2:
+                    return str(round(vals[0], int(vals[1])))
+                return str(round(vals[0])) if vals else "0"
+            return "0"
+
+        prev = None
+        while prev != expr:
+            prev = expr
+            expr = func_re.sub(replace_func, expr)
+
+        def replace_cell(m):
+            v = self.get_numeric(m.group(0), visiting)
+            return repr(v) if v is not None else "0"
+
+        expr = re.sub(r"\b([A-Z]+\d+)\b", replace_cell, expr)
+
+        allowed = {"__builtins__": {}}
+        result = eval(expr, allowed, {})
+        return result
+
+    # ─────────────────────────────────────────────────────────────
+    # Display / formatting
+    # ─────────────────────────────────────────────────────────────
+    def _format_value(self, val, fmt):
+        if val is None:
+            return ""
+        if isinstance(val, str) and val.startswith("#"):
+            return val
+        if fmt:
+            try:
+                num = float(val)
+            except (TypeError, ValueError):
+                return str(val)
+            if fmt == "currency":
+                return f"${num:,.2f}"
+            if fmt == "percent":
+                return f"{num * 100:.2f}%"
+            if fmt == "decimal":
+                return f"{num:,.2f}"
+        if isinstance(val, float):
+            if val == int(val):
+                return str(int(val))
+            return f"{val:g}"
+        return str(val)
+
+    def _get_display(self, ref):
+        raw = self.get_raw(ref)
+        if raw == "":
+            return ""
+        val = self.get_value(ref)
+        fmt = self._sheet["formats"].get(ref)
+        return self._format_value(val, fmt)
+
+    # ─────────────────────────────────────────────────────────────
+    # Grid refresh
+    # ─────────────────────────────────────────────────────────────
+    def refresh_grid(self):
+        if not self.grid:
+            return
+        selection = self.grid.selection()
+        children = self.grid.get_children()
+        for iid in children:
+            self.grid.delete(iid)
+        for r in ROWS:
+            values = [self._get_display(col + str(r)) for col in COLS]
+            self.grid.insert("", "end", iid=str(r), text=str(r), values=values)
+        if selection:
+            valid = [s for s in selection if s in {str(r) for r in ROWS}]
+            if valid:
+                self.grid.selection_set(valid)
+        self._update_name_and_formula()
+
+    def _update_name_and_formula(self):
+        self.name_box_var.set(self.current_cell)
+        self.formula_var.set(self.get_raw(self.current_cell))
+        if hasattr(self, "cell_status_var"):
+            self.cell_status_var.set(self.current_cell)
+
+    # ─────────────────────────────────────────────────────────────
+    # Grid events
+    # ─────────────────────────────────────────────────────────────
+    def _on_grid_click(self, event):
+        row_id = self.grid.identify_row(event.y)
+        col_id = self.grid.identify_column(event.x)
+        if not row_id or not col_id or col_id == "#0":
+            return
+        try:
+            idx = int(col_id[1:]) - 1
+        except (ValueError, IndexError):
+            return
+        if 0 <= idx < len(COLS):
+            self.current_cell = COLS[idx] + row_id
+
+    def _on_grid_select(self, event):
+        sel = self.grid.selection()
+        if not sel:
+            return
+        row_id = sel[0]
+        current_row = re.sub(r"[A-Z]+", "", self.current_cell) or "1"
+        current_col = re.sub(r"\d+", "", self.current_cell) or "A"
+        if current_row != row_id:
+            self.current_cell = current_col + row_id
+        self._update_name_and_formula()
+
+    def _on_grid_double_click(self, event):
+        row_id = self.grid.identify_row(event.y)
+        col_id = self.grid.identify_column(event.x)
+        if not row_id or not col_id or col_id == "#0":
+            return
+        try:
+            idx = int(col_id[1:]) - 1
+        except (ValueError, IndexError):
+            return
+        if idx < 0 or idx >= len(COLS):
+            return
+        self.current_cell = COLS[idx] + row_id
+        self._start_cell_edit(row_id, col_id, self.current_cell)
+
+    def _start_cell_edit(self, row_id, col_id, ref):
+        if self._active_edit:
+            self._active_edit.destroy()
+            self._active_edit = None
+        bbox = self.grid.bbox(row_id, col_id)
+        if not bbox:
+            return
+        x, y, w, h = bbox
+        p = self.palette
+        entry = tk.Entry(
+            self.grid, font=self.fonts["base"],
+            bg=p["surface"], fg=p["fg"], insertbackground=p["fg"],
+            selectbackground=p["selection"], selectforeground=p["selection_fg"],
+            relief="solid", borderwidth=1, highlightthickness=1,
+            highlightbackground=p["accent"], highlightcolor=p["accent"],
+        )
+        entry.insert(0, self.get_raw(ref))
+        entry.select_range(0, "end")
+        entry.place(x=x, y=y, width=w, height=h)
+        entry.focus_set()
+        self._active_edit = entry
+
+        def commit(_=None):
+            if self._active_edit is not entry:
+                return
+            self.set_raw(ref, entry.get())
+            self._active_edit = None
+            entry.destroy()
+            self.refresh_grid()
+
+        def cancel(_=None):
+            if self._active_edit is entry:
+                self._active_edit = None
+                entry.destroy()
+            elif self._active_edit is not None and self._active_edit is not entry:
+                pass
+
+        entry.bind("<Return>", commit)
+        entry.bind("<KP_Enter>", commit)
+        entry.bind("<FocusOut>", commit)
+        entry.bind("<Escape>", lambda e: (entry.destroy(),
+                                          setattr(self, "_active_edit", None)))
+
+    # ─────────────────────────────────────────────────────────────
+    # Formula / name box
+    # ─────────────────────────────────────────────────────────────
+    def _on_name_box_enter(self, event=None):
+        ref = self.name_box_var.get().strip().upper()
+        m = re.match(r"^([A-P])(\d{1,2})$", ref)
+        if not m:
+            return
+        row = int(m.group(2))
+        if row < 1 or row > NUM_ROWS:
+            return
+        self.current_cell = ref
+        self.grid.selection_set(str(row))
+        self.grid.see(str(row))
+        self._update_name_and_formula()
+
+    def _on_formula_enter(self, event=None):
+        ref = self.current_cell
+        self.set_raw(ref, self.formula_var.get())
+        self.refresh_grid()
+        self.grid.focus_set()
+
+    # ─────────────────────────────────────────────────────────────
+    # Sheet tabs
+    # ─────────────────────────────────────────────────────────────
+    def _refresh_sheet_tabs(self):
+        for child in self.sheet_tab_frame.winfo_children():
+            child.destroy()
+        for name in self.sheets.keys():
+            sel = name == self.current_sheet
+            btn = ttk.Button(
+                self.sheet_tab_frame, text=f" {name} ",
+                style=("SheetTabSelected.TButton" if sel else "SheetTab.TButton"),
+                command=lambda n=name: self._switch_sheet(n),
+            )
+            btn.pack(side="left", padx=(6, 2), pady=4)
+        ttk.Button(self.sheet_tab_frame, text="+", width=3,
+                   command=self._add_sheet).pack(side="left", padx=(2, 6), pady=4)
+
+    def _switch_sheet(self, name):
+        if name not in self.sheets:
+            return
+        self.current_sheet = name
+        self._refresh_sheet_tabs()
+        self.refresh_grid()
+
+    def _add_sheet(self):
+        i = 2
+        while f"Sheet{i}" in self.sheets:
+            i += 1
+        name = f"Sheet{i}"
+        self.sheets[name] = {"cells": {}, "formats": {}}
+        self._switch_sheet(name)
+
+    def _rename_sheet(self):
+        from tkinter import simpledialog
+        new = simpledialog.askstring(
+            "Rename Sheet", "New name:",
+            initialvalue=self.current_sheet, parent=self.root)
+        if not new:
+            return
+        new = new.strip()
+        if not new or new in self.sheets:
+            return
+        self.sheets[new] = self.sheets.pop(self.current_sheet)
+        self.current_sheet = new
+        self._refresh_sheet_tabs()
+
+    def _delete_sheet(self):
+        if len(self.sheets) <= 1:
+            messagebox.showinfo("Delete Sheet", "Cannot delete the last sheet.")
+            return
+        if not messagebox.askyesno(
+                "Delete Sheet", f"Delete sheet '{self.current_sheet}'?"):
+            return
+        del self.sheets[self.current_sheet]
+        self.current_sheet = next(iter(self.sheets))
+        self._refresh_sheet_tabs()
+        self.refresh_grid()
+
+    # ─────────────────────────────────────────────────────────────
+    # Sort / clear / formats
+    # ─────────────────────────────────────────────────────────────
+    def _sort_column(self, ascending):
+        col = re.sub(r"\d+", "", self.current_cell) or "A"
+        if col not in COLS:
+            return
+        cells = self._sheet["cells"]
+        fmts = self._sheet["formats"]
+        keys = []
+        for r in ROWS:
+            ref = col + str(r)
+            raw = cells.get(ref, "")
+            val = self.get_value(ref) if raw != "" else ""
+            try:
+                sort_key = (0, float(val))
+            except (TypeError, ValueError):
+                sort_key = (1, str(val))
+            keys.append((r, sort_key))
+        keys.sort(key=lambda x: x[1], reverse=not ascending)
+
+        new_cells, new_fmts = {}, {}
+        for new_idx, (old_row, _) in enumerate(keys):
+            new_row = ROWS[new_idx]
+            for c in COLS:
+                old_ref, new_ref = c + str(old_row), c + str(new_row)
+                if old_ref in cells:
+                    new_cells[new_ref] = cells[old_ref]
+                if old_ref in fmts:
+                    new_fmts[new_ref] = fmts[old_ref]
+        cells.clear()
+        cells.update(new_cells)
+        fmts.clear()
+        fmts.update(new_fmts)
+        self.refresh_grid()
+        self.status_var.set(
+            f"Sorted column {col} ({'ascending' if ascending else 'descending'})")
+
+    def _clear_sheet(self):
+        if not messagebox.askyesno(
+                "Clear Sheet", f"Clear all cells in '{self.current_sheet}'?"):
+            return
+        self._sheet["cells"].clear()
+        self._sheet["formats"].clear()
+        self.refresh_grid()
+
+    def _apply_format(self, fmt):
+        self._sheet["formats"][self.current_cell] = fmt
+        if fmt is None:
+            self._sheet["formats"].pop(self.current_cell, None)
+        self.refresh_grid()
+
+    def _insert_function(self, fn):
+        cur = self.formula_var.get()
+        if not cur.startswith("="):
+            cur = "=" + cur
+        self.formula_var.set(cur + f"{fn}(")
+        self.formula_entry.focus_set()
+        self.formula_entry.icursor("end")
+
+    # ─────────────────────────────────────────────────────────────
+    # Code editor events
+    # ─────────────────────────────────────────────────────────────
+    def _on_tab_changed(self, event=None):
+        try:
+            idx = self.notebook.index("current")
+        except tk.TclError:
+            return
+        self.settings["workspace"] = "calc" if idx == 0 else "code"
+        save_settings(self.settings)
+
+    def _on_editor_key(self, event=None):
+        if self._highlight_job:
+            self.root.after_cancel(self._highlight_job)
+        self._highlight_job = self.root.after(150, self._do_highlight)
+
+        if self._outline_job:
+            self.root.after_cancel(self._outline_job)
+        self._outline_job = self.root.after(400, self._update_outline)
+
+    def _do_highlight(self):
+        self._highlight_job = None
+        if not self.code_editor:
+            return
+        text = self.code_editor.get("1.0", "end-1c")
+        self._highlight(text, self.lang_var.get().lower())
+
+    def _highlight(self, text, language):
+        if not self.code_editor:
+            return
+        for tag in ("kw", "str", "com", "num"):
+            self.code_editor.tag_remove(tag, "1.0", "end")
+
+        keywords = PY_KEYWORDS if language == "python" else JS_KEYWORDS
+        comment_char = "#" if language == "python" else "//"
+
+        # Comments (line-based; simplistic but effective for typical code)
+        for line_num, line in enumerate(text.split("\n"), 1):
+            in_str = None
+            idx = -1
+            i = 0
+            while i < len(line):
+                ch = line[i]
+                if in_str:
+                    if ch == in_str and (i == 0 or line[i - 1] != "\\"):
+                        in_str = None
+                else:
+                    if ch in ("'", '"'):
+                        in_str = ch
+                    elif line.startswith(comment_char, i):
+                        idx = i
+                        break
+                i += 1
+            if idx >= 0:
+                self.code_editor.tag_add(
+                    "com", f"{line_num}.{idx}", f"{line_num}.{len(line)}")
+
+        # Strings
+        for m in re.finditer(r'"[^"\n]*"|\'[^\'\n]*\'', text):
+            start = f"1.0+{m.start()}c"
+            if "com" not in self.code_editor.tag_names(start):
+                end = f"1.0+{m.end()}c"
+                self.code_editor.tag_add("str", start, end)
+
+        # Keywords
+        for m in re.finditer(r"\b[A-Za-z_]\w*\b", text):
+            if m.group(0) in keywords:
+                start = f"1.0+{m.start()}c"
+                tags = self.code_editor.tag_names(start)
+                if "com" not in tags and "str" not in tags:
+                    end = f"1.0+{m.end()}c"
+                    self.code_editor.tag_add("kw", start, end)
+
+        # Numbers
+        for m in re.finditer(r"\b\d+(?:\.\d+)?\b", text):
+            start = f"1.0+{m.start()}c"
+            tags = self.code_editor.tag_names(start)
+            if "com" not in tags and "str" not in tags:
+                end = f"1.0+{m.end()}c"
+                self.code_editor.tag_add("num", start, end)
+
+    def _on_editor_tab(self, event=None):
+        if self.settings.get("autocomplete", True):
+            pos = self.code_editor.index("insert")
+            line, col = pos.split(".")
+            col = int(col)
+            line_text = self.code_editor.get(f"{line}.0", pos)
+            m = re.search(r"(\w+)$", line_text)
+            if m:
+                word = m.group(1)
+                lang = self.lang_var.get().lower()
+                snippets = PY_SNIPPETS if lang == "python" else JS_SNIPPETS
+                if word in snippets:
+                    start = f"{line}.{col - len(word)}"
+                    self.code_editor.delete(start, pos)
+                    self.code_editor.insert(start, snippets[word])
+                    return "break"
+        # Default: insert spaces
+        n = self.settings.get("indent_spaces", 4)
+        self.code_editor.insert("insert", " " * n)
+        return "break"
+
+    def _on_language_change(self, event=None):
+        old = self.settings.get("language", "python")
+        self._save_workspace_text(old)
+        new = self.lang_var.get().lower()
+        self.settings["language"] = new
+        save_settings(self.settings)
+        self._load_workspace_text()
+        self._update_outline()
+
+    def _toggle_language(self):
+        new = "javascript" if self.lang_var.get().lower() == "python" else "python"
+        self.lang_var.set(new.capitalize())
+        self._on_language_change()
+
+    def _load_workspace_text(self):
+        lang = self.settings.get("language", "python")
+        text = self.settings.get(f"code_{lang}")
+        if not isinstance(text, str):
+            text = SAMPLE_CODE.get(lang, "")
+        self.code_editor.delete("1.0", "end")
+        self.code_editor.insert("1.0", text)
+        self._do_highlight()
+        self._update_outline()
+
+    def _save_workspace_text(self, lang):
+        if not self.code_editor:
+            return
+        text = self.code_editor.get("1.0", "end-1c")
+        self.settings[f"code_{lang}"] = text
+
+    # ─────────────────────────────────────────────────────────────
+    # Outline
+    # ─────────────────────────────────────────────────────────────
+    def _update_outline(self):
+        self._outline_job = None
+        if not self.outline or not self.code_editor:
+            return
+        for item in self.outline.get_children():
+            self.outline.delete(item)
+        text = self.code_editor.get("1.0", "end-1c")
+        lang = self.lang_var.get().lower()
+
+        if lang == "python":
+            pattern = re.compile(r"^(\s*)(def|class)\s+(\w+)", re.M)
+            for m in pattern.finditer(text):
+                kind = m.group(2)
+                name = m.group(3)
+                line = text[:m.start()].count("\n") + 1
+                self.outline.insert(
+                    "", "end", text=f"{kind} {name}",
+                    iid=f"L{line}", tags=(kind,))
+        else:
+            pattern = re.compile(
+                r"^(\s*)(?:function\s+(\w+)|(?:const|let|var)\s+(\w+)\s*=\s*"
+                r"(?:async\s+)?(?:function|\()|class\s+(\w+))", re.M)
+            for m in pattern.finditer(text):
+                name = m.group(2) or m.group(3) or m.group(4) or "?"
+                line = text[:m.start()].count("\n") + 1
+                kind = "class" if m.group(4) else (
+                    "fn" if m.group(2) else "var")
+                self.outline.insert(
+                    "", "end", text=f"{kind} {name}", iid=f"L{line}")
+
+        if not self.outline.get_children():
+            self.outline.insert("", "end", text="(no symbols)",
+                                iid="__empty__")
+
+    def _on_outline_select(self, event=None):
+        sel = self.outline.selection()
+        if not sel or sel[0] == "__empty__":
+            return
+        try:
+            line = sel[0][1:]
+        except Exception:
+            return
+        self.code_editor.mark_set("insert", f"{line}.0")
+        self.code_editor.see(f"{line}.0")
+        self.code_editor.focus_set()
+
+    # ─────────────────────────────────────────────────────────────
+    # Code execution
+    # ─────────────────────────────────────────────────────────────
+    def _run_code(self):
+        code = self.code_editor.get("1.0", "end-1c")
+        if not code.strip():
+            self._append_output("Nothing to run.\n", "muted")
+            return
+        lang = self.settings.get("language", "python")
+        ext = ".py" if lang == "python" else ".js"
+        cmd = ["python3"] if lang == "python" else ["node"]
+
+        self._append_output(f"▶ Running {lang}…\n", "muted")
+        self.status_var.set(f"Running {lang}…")
+
+        def worker():
+            tmp = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                        "w", suffix=ext, delete=False) as f:
+                    f.write(code)
+                    tmp = f.name
+                try:
+                    result = subprocess.run(
+                        cmd + [tmp], capture_output=True, text=True, timeout=20)
+                    stdout, stderr, rc = result.stdout, result.stderr, result.returncode
+                except FileNotFoundError:
+                    stdout, stderr, rc = "", (
+                        f"{cmd[0]} not found. Please install it.\n"), -1
+                except subprocess.TimeoutExpired:
+                    stdout, stderr, rc = "", "Execution timed out (20s).\n", -1
+                self.root.after(
+                    0, lambda: self._handle_run_result(stdout, stderr, rc))
+            except Exception as e:
+                self.root.after(
+                    0, lambda: self._append_output(f"Error: {e}\n", "err"))
+            finally:
+                if tmp:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _handle_run_result(self, stdout, stderr, rc):
+        if stdout:
+            self._append_output(stdout)
+        if stderr:
+            self._append_output(stderr, "err")
+        self._append_output(f"\n[Exited with code {rc}]\n\n", "muted")
+        self.status_var.set(f"Finished (exit code {rc})")
+
+    def _append_output(self, text, tag=None):
+        self.output_text.configure(state="normal")
+        if tag:
+            self.output_text.insert("end", text, tag)
+        else:
+            self.output_text.insert("end", text)
+        self.output_text.see("end")
+        self.output_text.configure(state="disabled")
+
+    def _clear_output(self):
+        self.output_text.configure(state="normal")
+        self.output_text.delete("1.0", "end")
+        self.output_text.configure(state="disabled")
+
+    # ─────────────────────────────────────────────────────────────
+    # File operations
+    # ─────────────────────────────────────────────────────────────
+    def _new_file(self):
+        if not messagebox.askyesno(
+                "New File", "Clear current spreadsheet?"):
+            return
+        self.sheets = {DEFAULT_SHEET: {"cells": {}, "formats": {}}}
+        self.current_sheet = DEFAULT_SHEET
+        self.current_cell = "A1"
+        self.current_file = None
+        self._refresh_sheet_tabs()
+        self.refresh_grid()
+        self.status_var.set("New file created")
+
+    def _open_file(self):
+        path = filedialog.askopenfilename(
+            title="Open MiniOffice file",
+            filetypes=[("MiniOffice File", "*.moef"),
+                       ("JSON", "*.json"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            with open(path) as f:
+                data = json.load(f)
+            sheets = data.get("sheets") or {}
+            if not sheets:
+                raise ValueError("No sheets in file")
+            # Ensure each sheet has the right shape
+            cleaned = {}
+            for name, sd in sheets.items():
+                if isinstance(sd, dict) and "cells" in sd:
+                    cleaned[name] = {
+                        "cells": sd.get("cells", {}),
+                        "formats": sd.get("formats", {}),
+                    }
+                else:
+                    cleaned[name] = {"cells": sd or {}, "formats": {}}
+            self.sheets = cleaned
+            cur = data.get("current_sheet")
+            self.current_sheet = cur if cur in self.sheets else next(iter(self.sheets))
+            self.current_file = path
+            self._refresh_sheet_tabs()
+            self.refresh_grid()
+            self.status_var.set(f"Opened {os.path.basename(path)}")
+        except Exception as e:
+            messagebox.showerror("Open Error", str(e))
+
+    def _save_file(self):
+        if self.current_file:
+            self._write_file(self.current_file)
+        else:
+            self._save_file_as()
+
+    def _save_file_as(self):
+        path = filedialog.asksaveasfilename(
+            title="Save MiniOffice file", defaultextension=".moef",
+            filetypes=[("MiniOffice File", "*.moef"), ("All files", "*.*")])
+        if path:
+            self._write_file(path)
+
+    def _write_file(self, path):
+        try:
+            with open(path, "w") as f:
+                json.dump({
+                    "version": APP_VERSION,
+                    "sheets": self.sheets,
+                    "current_sheet": self.current_sheet,
+                }, f, indent=2)
+            self.current_file = path
+            self.status_var.set(f"Saved {os.path.basename(path)}")
+        except Exception as e:
+            messagebox.showerror("Save Error", str(e))
+
+    def _export_csv(self):
+        path = filedialog.asksaveasfilename(
+            title="Export CSV", defaultextension=".csv",
+            filetypes=[("CSV", "*.csv"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            import csv
+            with open(path, "w", newline="") as f:
+                writer = csv.writer(f)
+                for r in ROWS:
+                    writer.writerow([self._get_display(c + str(r)) for c in COLS])
+            self.status_var.set(f"Exported {os.path.basename(path)}")
+        except Exception as e:
+            messagebox.showerror("Export Error", str(e))
+
+    # ─────────────────────────────────────────────────────────────
+    # Edit / view helpers
+    # ─────────────────────────────────────────────────────────────
+    def _toolbar_undo(self):
+        focus = self.root.focus_get()
+        if focus is self.code_editor:
+            try:
+                self.code_editor.edit_undo()
+            except tk.TclError:
+                pass
+        elif self._active_edit:
+            try:
+                self._active_edit.edit_undo()
+            except tk.TclError:
+                pass
+        else:
+            self.status_var.set("Nothing to undo")
+
+    def _toolbar_redo(self):
+        focus = self.root.focus_get()
+        if focus is self.code_editor:
+            try:
+                self.code_editor.edit_redo()
+            except tk.TclError:
+                pass
+        else:
+            self.status_var.set("Nothing to redo")
+
+    def _focus_event(self, evt):
+        focus = self.root.focus_get()
+        if focus:
+            try:
+                focus.event_generate(evt)
+            except tk.TclError:
+                pass
+
+    def _select_all(self):
+        focus = self.root.focus_get()
+        if isinstance(focus, tk.Text):
+            focus.tag_add("sel", "1.0", "end-1c")
+        elif isinstance(focus, tk.Entry):
+            focus.select_range(0, "end")
+
+    def _change_font(self, delta):
+        self.settings["font_size"] = max(
+            7, min(24, self.settings["font_size"] + delta))
+        self._build_fonts()
+        self._apply_theme()
+        save_settings(self.settings)
+        self.status_var.set(f"Font size: {self.settings['font_size']}")
+
+    def _reset_font(self):
+        self.settings["font_size"] = DEFAULT_SETTINGS["font_size"]
+        self._build_fonts()
+        self._apply_theme()
+        save_settings(self.settings)
+
+    # ─────────────────────────────────────────────────────────────
+    # Settings dialog
+    # ─────────────────────────────────────────────────────────────
+    def _open_settings(self):
         win = tk.Toplevel(self.root)
         win.title("MiniOffice Settings")
-        win.geometry("390x340")
         win.transient(self.root)
+        win.grab_set()
+        p = self.palette
+        win.configure(bg=p["bg"])
+        win.geometry("420x460")
 
-        ttk.Label(win, text="MiniOffice Preferences").pack(pady=8)
-        ttk.Button(win, text=f"Workspace: {self.workspace_mode.upper()} (Toggle)", width=36, command=lambda: [self.toggle_workspace_mode(), win.destroy()]).pack(pady=3)
-        ttk.Button(win, text=f"Language: {self.lang} (Switch PY/JS)", width=36, command=lambda: [self.cycle_lang(), win.destroy()]).pack(pady=3)
-        ttk.Button(win, text=f"Autocomplete: {'ON' if self.auto_complete_enabled else 'OFF'} (Toggle)", width=36, command=lambda: [setattr(self, "auto_complete_enabled", not self.auto_complete_enabled), self.apply_theme(), win.destroy()]).pack(pady=3)
-        ttk.Button(win, text=f"Theme: {'Dark' if self.dark_theme else 'Light'} (Toggle)", width=36, command=lambda: [self.toggle_theme(), win.destroy()]).pack(pady=3)
-        ttk.Button(win, text=f"Indent: {self.indent_spaces} spaces (Toggle 2/4)", width=36, command=lambda: [setattr(self, "indent_spaces", 2 if self.indent_spaces == 4 else 4), self.apply_theme(), win.destroy()]).pack(pady=3)
-        ttk.Button(win, text="Close", width=16, command=win.destroy).pack(pady=10)
+        frm = ttk.Frame(win, padding=18)
+        frm.pack(fill="both", expand=True)
 
-    # =====================================================
-    #  Cell Selection, Formatting & Data Operations
-    # =====================================================
+        row = 0
 
-    def select_cell(self, r: int, c: int):
-        self.selected_cell = (r, c)
-        self.name_box.delete(0, tk.END)
-        self.name_box.insert(0, self.cell_ref(r, c))
-        meta = self.get_cell_meta(r, c)
-        self.formula_entry.delete(0, tk.END)
-        self.formula_entry.insert(0, str(meta.get("value", "")))
-        self.update_status()
+        def label(text):
+            ttk.Label(frm, text=text).grid(
+                row=row, column=0, sticky="w", pady=(6, 0), padx=(0, 12))
 
-    def _on_cell_return(self, r: int, c: int):
-        meta = self.get_cell_meta(r, c)
-        meta["value"] = self.cell_entries[(r, c)].get()
-        self.refresh_grid()
-        next_r = min(ROWS - 1, r + 1)
-        self.cell_entries[(next_r, c)].focus_set()
-        self.select_cell(next_r, c)
+        def nextrow():
+            nonlocal row
+            row += 1
 
-    def _on_formula_enter(self, _event=None):
-        r, c = self.selected_cell
-        self.get_cell_meta(r, c)["value"] = self.formula_entry.get()
-        self.refresh_grid()
-        self.select_cell(r, c)
+        label("Theme")
+        theme_var = tk.StringVar(value=self.settings["theme"])
+        ttk.Combobox(frm, textvariable=theme_var, values=["light", "dark"],
+                     state="readonly", width=18).grid(
+            row=row, column=1, sticky="ew", pady=(6, 0))
+        nextrow()
 
-    def _on_name_box_enter(self, _event=None):
-        coord = self._parse_cell_coord(self.name_box.get())
-        if coord:
-            rr = max(0, min(ROWS - 1, coord[0]))
-            cc = max(0, min(COLS - 1, coord[1]))
-            self.cell_entries[(rr, cc)].focus_set()
-            self.select_cell(rr, cc)
+        label("UI font family")
+        font_var = tk.StringVar(value=self.settings["font_family"])
+        ttk.Combobox(
+            frm, textvariable=font_var,
+            values=["Noto Sans", "DejaVu Sans", "Liberation Sans", "Arial"],
+            width=18).grid(row=row, column=1, sticky="ew", pady=(6, 0))
+        nextrow()
 
-    def set_active_value(self, val: str):
-        r, c = self.selected_cell
-        self.get_cell_meta(r, c)["value"] = val
-        self.refresh_grid()
-        self.select_cell(r, c)
+        label("UI font size")
+        font_size_var = tk.IntVar(value=self.settings["font_size"])
+        ttk.Spinbox(frm, from_=7, to=24, textvariable=font_size_var,
+                    width=8).grid(row=row, column=1, sticky="w", pady=(6, 0))
+        nextrow()
 
-    def insert_into_active(self, snippet: str):
-        r, c = self.selected_cell
-        meta = self.get_cell_meta(r, c)
-        meta["value"] = f"{meta.get('value', '')}{snippet}"
-        self.refresh_grid()
-        self.select_cell(r, c)
+        label("Code font family")
+        mono_var = tk.StringVar(value=self.settings["mono_font_family"])
+        ttk.Combobox(
+            frm, textvariable=mono_var,
+            values=["DejaVu Sans Mono", "Noto Sans Mono",
+                    "Liberation Mono", "Courier New"],
+            width=18).grid(row=row, column=1, sticky="ew", pady=(6, 0))
+        nextrow()
 
-    def clear_cell(self):
-        self.set_active_value("")
+        label("Code font size")
+        mono_size_var = tk.IntVar(value=self.settings["mono_font_size"])
+        ttk.Spinbox(frm, from_=7, to=26, textvariable=mono_size_var,
+                    width=8).grid(row=row, column=1, sticky="w", pady=(6, 0))
+        nextrow()
 
-    def toggle_bold(self):
-        r, c = self.selected_cell
-        m = self.get_cell_meta(r, c)
-        m["bold"] = not m.get("bold", False)
-        self.refresh_grid()
+        label("Indent (spaces)")
+        indent_var = tk.IntVar(value=self.settings["indent_spaces"])
+        ttk.Spinbox(frm, from_=2, to=8, textvariable=indent_var,
+                    width=8).grid(row=row, column=1, sticky="w", pady=(6, 0))
+        nextrow()
 
-    def toggle_italic(self):
-        r, c = self.selected_cell
-        m = self.get_cell_meta(r, c)
-        m["italic"] = not m.get("italic", False)
-        self.refresh_grid()
+        label("Autocomplete")
+        auto_var = tk.BooleanVar(value=self.settings["autocomplete"])
+        ttk.Checkbutton(frm, variable=auto_var).grid(
+            row=row, column=1, sticky="w", pady=(6, 0))
+        nextrow()
 
-    def toggle_underline(self):
-        r, c = self.selected_cell
-        m = self.get_cell_meta(r, c)
-        m["underline"] = not m.get("underline", False)
-        self.refresh_grid()
+        frm.columnconfigure(1, weight=1)
 
-    def set_align(self, anchor_dir: str):
-        r, c = self.selected_cell
-        self.get_cell_meta(r, c)["align"] = anchor_dir
-        self.refresh_grid()
+        def apply_and_close():
+            self.settings["theme"] = theme_var.get()
+            self.settings["font_family"] = font_var.get()
+            self.settings["font_size"] = int(font_size_var.get())
+            self.settings["mono_font_family"] = mono_var.get()
+            self.settings["mono_font_size"] = int(mono_size_var.get())
+            self.settings["indent_spaces"] = int(indent_var.get())
+            self.settings["autocomplete"] = bool(auto_var.get())
+            save_settings(self.settings)
+            self.palette = PALETTES[self.settings["theme"]]
+            self._build_fonts()
+            self._apply_theme()
+            self.status_var.set("Settings saved")
+            win.destroy()
 
-    def set_num_fmt(self, fmt: str):
-        r, c = self.selected_cell
-        self.get_cell_meta(r, c)["num_fmt"] = fmt
-        self.refresh_grid()
+        btns = ttk.Frame(frm)
+        btns.grid(row=row + 1, column=0, columnspan=2, sticky="e", pady=(18, 0))
+        ttk.Button(btns, text="Cancel", command=win.destroy).pack(
+            side="right", padx=(6, 0))
+        ttk.Button(btns, text="Save", style="Accent.TButton",
+                   command=apply_and_close).pack(side="right")
 
-    def pick_fg_color(self):
-        color = colorchooser.askcolor(title="Font Color")[1]
-        if color:
-            r, c = self.selected_cell
-            self.get_cell_meta(r, c)["fg"] = color
-            self.refresh_grid()
-
-    def pick_bg_color(self):
-        color = colorchooser.askcolor(title="Background Color")[1]
-        if color:
-            r, c = self.selected_cell
-            self.get_cell_meta(r, c)["bg"] = color
-            self.refresh_grid()
-
-    def reset_cell_style(self):
-        r, c = self.selected_cell
-        m = self.get_cell_meta(r, c)
-        m.update({"bold": False, "italic": False, "underline": False, "fg": None, "bg": None, "align": "w", "num_fmt": "general"})
-        self.refresh_grid()
-
-    def sort_selected_col(self, descending: bool = False):
-        _, c = self.selected_cell
-        rows_with_vals = []
-        for r in range(ROWS):
-            val = str(self.get_cell_meta(r, c).get("value", ""))
-            if val.strip():
-                rows_with_vals.append((r, val))
-        if not rows_with_vals:
-            return
-        sorted_vals = sorted([v for _, v in rows_with_vals], key=lambda x: x.lower(), reverse=descending)
-        for (r, _), new_val in zip(rows_with_vals, sorted_vals):
-            self.get_cell_meta(r, c)["value"] = new_val
-        self.refresh_grid()
-
-    def refresh_grid(self):
-        default_bg = "#1E293B" if self.dark_theme else "#FFFFFF"
-        default_fg = "#F1F5F9" if self.dark_theme else "#0F172A"
-        sel_bg = "#1D4ED8" if self.dark_theme else "#DBEAFE"
-        align_map = {"w": "left", "center": "center", "e": "right"}
-
-        for (r, c), ent in self.cell_entries.items():
-            meta = self.get_cell_meta(r, c)
-            ent.delete(0, tk.END)
-            ent.insert(0, self.eval_cell_display(r, c))
-
-            styles = []
-            if meta.get("bold"):
-                styles.append("bold")
-            if meta.get("italic"):
-                styles.append("italic")
-            if meta.get("underline"):
-                styles.append("underline")
-            font_tuple = (self.font_family, self.font_size, " ".join(styles)) if styles else (self.font_family, self.font_size)
-
-            is_sel = (r, c) == self.selected_cell
-            ent.configure(
-                font=font_tuple,
-                bg=meta.get("bg") or (sel_bg if is_sel else default_bg),
-                fg=meta.get("fg") or default_fg,
-                justify=align_map.get(meta.get("align", "w"), "left"),
-            )
-
-    # =====================================================
-    #  Sheets, File I/O, Search & Stats
-    # =====================================================
-
-    def add_sheet(self):
-        idx = len(self.sheet_order) + 1
-        name = f"Sheet{idx}"
-        while name in self.sheets:
-            idx += 1
-            name = f"Sheet{idx}"
-        self.sheets[name] = {}
-        self.sheet_order.append(name)
-        self.active_sheet = name
-        self.rebuild_sheet_tabs()
-        self.refresh_grid()
-
-    def switch_sheet(self, name: str):
-        self.active_sheet = name
-        self.rebuild_sheet_tabs()
-        self.refresh_grid()
-        self.select_cell(*self.selected_cell)
-
-    def insert_datetime(self):
-        now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-        if self.workspace_mode == "code":
-            self.code_text.insert(tk.INSERT, now)
-        else:
-            self.insert_into_active(now)
-
-    def find_replace(self):
-        target = simpledialog.askstring("Find & Replace", "Find:")
-        if not target:
-            return
-        repl = simpledialog.askstring("Find & Replace", "Replace with:")
-        if repl is None:
-            return
-
-        if self.workspace_mode == "code":
-            txt = self.code_text.get("1.0", tk.END)
-            cnt = txt.count(target)
-            self.code_text.delete("1.0", tk.END)
-            self.code_text.insert("1.0", txt.replace(target, repl))
-            self.refresh_code_outline()
-            messagebox.showinfo("Find & Replace", f"Replaced {cnt} occurrence(s).")
-        else:
-            cnt = 0
-            for meta in self.sheets[self.active_sheet].values():
-                val = str(meta.get("value", ""))
-                if target in val:
-                    cnt += val.count(target)
-                    meta["value"] = val.replace(target, repl)
-            self.refresh_grid()
-            messagebox.showinfo("Find & Replace", f"Replaced {cnt} occurrence(s).")
-
-    def show_stats(self):
-        if self.workspace_mode == "code":
-            txt = self.code_text.get("1.0", "end-1c")
-            lines = len(txt.splitlines()) if txt else 0
-            messagebox.showinfo("Code Stats", f"Language: {self.lang}\nLines: {lines}\nChars: {len(txt)}")
-        else:
-            non_empty = sum(1 for m in self.sheets[self.active_sheet].values() if str(m.get("value", "")).strip())
-            messagebox.showinfo("Sheet Stats", f"Sheet: {self.active_sheet}\nPopulated Cells: {non_empty}")
-
-    def new_file(self):
-        self.current_file = None
-        if self.workspace_mode == "code":
-            self.code_text.delete("1.0", tk.END)
-            self.refresh_code_outline()
-        else:
-            self.sheets = {"Sheet1": {}}
-            self.sheet_order = ["Sheet1"]
-            self.active_sheet = "Sheet1"
-            self.rebuild_sheet_tabs()
-            self.refresh_grid()
-        self.update_status()
-
-    def open_file(self):
-        path = filedialog.askopenfilename(
-            filetypes=[("Code / Sheet / JSON", "*.py *.js *.mcalc *.json *.txt"), ("All Files", "*.*")]
+    # ─────────────────────────────────────────────────────────────
+    # Misc dialogs
+    # ─────────────────────────────────────────────────────────────
+    def _show_about(self):
+        messagebox.showinfo(
+            f"About {APP_NAME}",
+            f"{APP_NAME} {APP_VERSION}\n\n"
+            "A modern, LibreOffice-inspired productivity suite\n"
+            "for Linux ARM64.\n\n"
+            "Workspaces:\n"
+            "  • Calc — spreadsheet grid with formulas\n"
+            "  • Code — Python / JavaScript editor with runner\n\n"
+            "Built with Python standard library (tkinter).",
+            parent=self.root,
         )
-        if not path:
-            return
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            raw = f.read()
 
-        self.current_file = path
-        if path.endswith(".py"):
-            self.set_lang("Python")
-            self.code_text.delete("1.0", tk.END)
-            self.code_text.insert("1.0", raw)
-            self.refresh_code_outline()
-        elif path.endswith(".js"):
-            self.set_lang("JavaScript")
-            self.code_text.delete("1.0", tk.END)
-            self.code_text.insert("1.0", raw)
-            self.refresh_code_outline()
-        else:
-            try:
-                data = json.loads(raw)
-                if isinstance(data, dict) and "sheets" in data:
-                    self.sheet_order = data.get("sheet_order", ["Sheet1"])
-                    self.active_sheet = self.sheet_order[0]
-                    self.sheets = {s: {} for s in self.sheet_order}
-                    for s_name, cells in data["sheets"].items():
-                        for coord_str, meta in cells.items():
-                            r_s, c_s = coord_str.split(",")
-                            self.sheets[s_name][(int(r_s), int(c_s))] = meta
-                    self.set_workspace_mode("calc")
-                    self.rebuild_sheet_tabs()
-                    self.refresh_grid()
-                else:
-                    raise ValueError("Not a sheet payload")
-            except Exception:
-                self.set_workspace_mode("code")
-                self.code_text.delete("1.0", tk.END)
-                self.code_text.insert("1.0", raw)
-                self.refresh_code_outline()
-
-        self.update_status()
-
-    def save_file(self):
-        if not self.current_file:
-            self.save_file_as()
-            return
-        if self.workspace_mode == "code":
-            payload = self.code_text.get("1.0", "end-1c")
-        else:
-            serialized_sheets = {
-                s_name: {f"{r},{c}": m for (r, c), m in cells.items()}
-                for s_name, cells in self.sheets.items()
-            }
-            payload = json.dumps({"sheet_order": self.sheet_order, "sheets": serialized_sheets}, indent=2)
-
-        with open(self.current_file, "w", encoding="utf-8") as f:
-            f.write(payload)
-        messagebox.showinfo("Save", "File saved successfully.")
-
-    def save_file_as(self):
-        default_ext = ".py" if (self.workspace_mode == "code" and self.lang == "Python") else (
-            ".js" if self.workspace_mode == "code" else ".mcalc"
+    def _show_shortcuts(self):
+        messagebox.showinfo(
+            "Keyboard Shortcuts",
+            "Global\n"
+            "  Ctrl+N     New spreadsheet\n"
+            "  Ctrl+O     Open file\n"
+            "  Ctrl+S     Save file\n"
+            "  Ctrl+R     Run code\n"
+            "  Ctrl+1     Calc workspace\n"
+            "  Ctrl+2     Code workspace\n\n"
+            "Spreadsheet\n"
+            "  Double-click cell  Edit cell\n"
+            "  Enter              Commit edit\n"
+            "  Esc                Cancel edit\n\n"
+            "Code editor\n"
+            "  Tab        Autocomplete / indent\n"
+            "  Ctrl+Z     Undo\n"
+            "  Ctrl+Shift+Z  Redo\n\n"
+            "Snippets (Python): pr, im, def, cl, if, for, ret, try\n"
+            "Snippets (JavaScript): fn, cl, if, for, ret, try, arrow, console",
+            parent=self.root,
         )
-        path = filedialog.asksaveasfilename(defaultextension=default_ext)
-        if not path:
-            return
-        self.current_file = path
-        self.save_file()
-        self.update_status()
 
-    def update_status(self):
-        fname = os.path.basename(self.current_file) if self.current_file else "Untitled"
-        if self.workspace_mode == "code":
-            txt = self.code_text.get("1.0", "end-1c")
-            lines = len(txt.splitlines()) if txt else 0
-            self.status_bar.config(
-                text=f"File: {fname}   |   Mode: Code ({self.lang})   |   Lines: {lines}   |   Autocomplete: {'ON' if self.auto_complete_enabled else 'OFF'}"
-            )
-        else:
-            ref = self.cell_ref(*self.selected_cell)
-            self.status_bar.config(
-                text=f"File: {fname}   |   Sheet: {self.active_sheet}   |   Cell: {ref}   |   Font: {self.font_family} {self.font_size}pt"
-            )
+    # ─────────────────────────────────────────────────────────────
+    # Close
+    # ─────────────────────────────────────────────────────────────
+    def _on_close(self):
+        self._save_workspace_text(self.settings.get("language", "python"))
+        save_settings(self.settings)
+        self.root.destroy()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Entry point
+# ─────────────────────────────────────────────────────────────────────────────
 
 
 def main():
     root = tk.Tk()
-    MiniOfficeLinuxSuite(root)
+    # High-DPI aware
+    try:
+        root.tk.call("tk", "scaling", 1.3)
+    except tk.TclError:
+        pass
+    MiniOfficeApp(root)
     root.mainloop()
 
 

@@ -1,0 +1,23 @@
+name: Build MiniOffice APK
+
+on:
+  workflow_dispatch: # يخليك تشغله متى ما تبي بزر واحد من تبويب Actions
+  push:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Check environment
+        run: echo "جاهزين نبني MiniOffice!"

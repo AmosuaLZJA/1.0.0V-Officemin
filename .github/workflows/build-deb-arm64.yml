@@ -1,0 +1,61 @@
+name: Minioffice_1.0.0_arm64.deb
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  build-deb:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build ARM64 .deb package
+        run: |
+          sudo apt-get update && sudo apt-get install -y dpkg-dev
+
+          mkdir -p pkg_arm64/DEBIAN
+          mkdir -p pkg_arm64/usr/local/bin
+          mkdir -p pkg_arm64/usr/share/minioffice
+          mkdir -p pkg_arm64/usr/share/applications
+
+          cat << 'EOF' > pkg_arm64/DEBIAN/control
+          Package: minioffice
+          Version: 1.0.0
+          Section: editors
+          Priority: optional
+          Architecture: arm64
+          Depends: python3, python3-tk
+          Maintainer: MiniOffice <dev@minioffice.local>
+          Description: MiniOffice heavy Linux editor with Python and JavaScript support
+          EOF
+
+          cp linux_app/minioffice.py pkg_arm64/usr/share/minioffice/minioffice.py
+          chmod 755 pkg_arm64/usr/share/minioffice/minioffice.py
+
+          cat << 'EOF' > pkg_arm64/usr/local/bin/minioffice
+          #!/usr/bin/env bash
+          exec python3 /usr/share/minioffice/minioffice.py "$@"
+          EOF
+          chmod 755 pkg_arm64/usr/local/bin/minioffice
+
+          cat << 'EOF' > pkg_arm64/usr/share/applications/minioffice.desktop
+          [Desktop Entry]
+          Name=MiniOffice
+          Comment=MiniOffice Document & Code Editor (Python / JavaScript)
+          Exec=minioffice
+          Terminal=false
+          Type=Application
+          Categories=Office;Development;
+          EOF
+
+          dpkg-deb --build --root-owner-group pkg_arm64 minioffice_1.0.0_arm64.deb
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiniOffice-ARM64-DEB
+          path: minioffice_1.0.0_arm64.deb
+          

@@ -192,7 +192,7 @@ impl MiniOfficeRustApp {
         let sample_doc = fs::read_to_string(workspace_dir().join("docs").join("welcome.txt"))
             .unwrap_or_default();
 
-        let mut app = Self {
+        let app = Self {
             section: ActiveSection::Launcher,
             settings,
             status: if init_msg.is_empty() {
@@ -490,7 +490,6 @@ impl MiniOfficeRustApp {
 
         ui.separator();
 
-        // Quick snippets bar based on enabled extensions
         let py_ext = self
             .settings
             .extensions
@@ -541,8 +540,8 @@ impl MiniOfficeRustApp {
             });
 
             cols[1].horizontal(|ui| {
-                cols[1].label("Terminal / Output");
-                if cols[1].button("Clear").clicked() {
+                ui.label("Terminal / Output");
+                if ui.button("Clear").clicked() {
                     self.code_output.clear();
                 }
             });

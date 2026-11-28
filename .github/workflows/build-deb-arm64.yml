@@ -1,4 +1,4 @@
-name: Minioffice_1.0.0_arm64.deb
+name: Minioffice_2.0.0_arm64.deb
 
 on:
   workflow_dispatch:
@@ -6,55 +6,67 @@ on:
     branches: [ "main" ]
 
 jobs:
-  build-deb:
+  build-rust-deb:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build ARM64 .deb package
+      - name: Install Rust & ARM64 cross-compilation dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y dpkg-dev
+          sudo apt-get update
+          sudo apt-get install -y \
+            dpkg-dev \
+            gcc-aarch64-linux-gnu \
+            libc6-dev-arm64-cross \
+            libx11-dev:arm64 \
+            libgl1-mesa-dev:arm64 \
+            pkg-config
+          rustup target add aarch64-unknown-linux-gnu
 
+      - name: Build Rust binary for ARM64
+        working-directory: rust_app
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          PKG_CONFIG_ALLOW_CROSS: "1"
+          PKG_CONFIG_PATH: /usr/lib/aarch64-linux-gnu/pkgconfig
+        run: |
+          cargo build --release --target aarch64-unknown-linux-gnu
+
+      - name: Package ARM64 .deb
+        run: |
           mkdir -p pkg_arm64/DEBIAN
           mkdir -p pkg_arm64/usr/local/bin
-          mkdir -p pkg_arm64/usr/share/minioffice
           mkdir -p pkg_arm64/usr/share/applications
 
           cat << 'EOF' > pkg_arm64/DEBIAN/control
           Package: minioffice
-          Version: 1.0.0
+          Version: 2.0.0
           Section: editors
           Priority: optional
           Architecture: arm64
-          Depends: python3, python3-tk
+          Depends: libc6, libx11-6, libgl1
           Maintainer: MiniOffice Developer <dev@minioffice.local>
-          Description: MiniOffice 2.0 Linux suite (Calc and Python/JavaScript Code IDE)
+          Description: MiniOffice Rust suite with VSMini, Mini Calc, and Mini Writer
           EOF
 
-          cp linux_app/minioffice.py pkg_arm64/usr/share/minioffice/minioffice.py
-          chmod 755 pkg_arm64/usr/share/minioffice/minioffice.py
-
-          cat << 'EOF' > pkg_arm64/usr/local/bin/minioffice
-          #!/usr/bin/env bash
-          exec python3 /usr/share/minioffice/minioffice.py "$@"
-          EOF
+          cp rust_app/target/aarch64-unknown-linux-gnu/release/minioffice pkg_arm64/usr/local/bin/minioffice
           chmod 755 pkg_arm64/usr/local/bin/minioffice
 
           cat << 'EOF' > pkg_arm64/usr/share/applications/minioffice.desktop
           [Desktop Entry]
           Name=MiniOffice
-          Comment=MiniOffice Calc & Python/JS Code Suite
+          Comment=MiniOffice Launcher (VSMini, Mini Calc, Mini Writer)
           Exec=minioffice
           Terminal=false
           Type=Application
           Categories=Office;Development;
           EOF
 
-          dpkg-deb --build --root-owner-group pkg_arm64 minioffice_1.0.0_arm64.deb
+          dpkg-deb --build --root-owner-group pkg_arm64 minioffice_2.0.0_arm64.deb
 
       - name: Upload ARM64 .deb artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MiniOffice-ARM64-DEB
-          path: minioffice_1.0.0_arm64.deb
+          name: MiniOffice-Rust-ARM64-DEB
+          path: minioffice_2.0.0_arm64.deb
